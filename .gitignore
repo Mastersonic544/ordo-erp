@@ -1,0 +1,16 @@
+node_modules/
+dist/
+target/
+.gradle/
+.kotlin/
+build/
+local.properties
+.env*
+!.env.example
+*.log
+*.jks
+*.keystore
+*service-account*.json
+/.ordo-rules-*.json
+/docs/screenshots/*.png
+firebase-export-*/

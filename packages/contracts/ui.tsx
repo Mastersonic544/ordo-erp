@@ -1,0 +1,126 @@
+import { language,tr } from './language';
+import { useEffect,useRef,useState,type FormEvent } from 'react';
+import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut,type User } from 'firebase/auth';
+import { doc,collection,onSnapshot,query,limit,type Query } from 'firebase/firestore';
+import { app,usingEmulators,storeDoc,items,type Business,type Membership,type Product,type Stock,type Sale,type Payment,type Proposal,type Decision,type Count } from './model';
+import mark from '../../assets/brand/ordo-mark.png?inline';
+
+export const firebase = app();
+export const {auth,db} = firebase;
+const paths:Record<string,string> = {
+  stores:'M3 10h18 M5 10v10h14V10 M3 10l2-6h14l2 6 M10 20v-6h4v6',
+  home:'M3 10l9-7 9 7v10H3z M9 20v-6h6v6', stock:'M3 7l9-4 9 4v10l-9 4-9-4z M3 7l9 4 9-4 M12 11v10',
+  approvals:'M5 3h14v18H5z M8 12l3 3 5-6', more:'M5 12h.01 M12 12h.01 M19 12h.01',
+  inbox:'M3 14l3-9h12l3 9v5H3z M3 14h5l2 3h4l2-3h5', sales:'M4 5h2l3 10h9l3-7H7 M9 20h.01 M18 20h.01',
+  history:'M4 11a8 8 0 1 1 2 6 M4 4v7h7 M12 8v5l3 2', search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
+  back:'M19 12H5 M12 5l-7 7 7 7', chevron:'M9 6l6 6-6 6', barcode:'M4 5v14 M7 5v14 M11 5v14 M14 5v14 M17 5v14 M20 5v14'
+};
+export function Icon({name}:{name:string}) {
+  return <svg className="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]}/></svg>;
+}
+export const Logo = () => <span className="logo"><img src={mark} alt=""/>ORDO</span>;
+export function explain(error:unknown) {
+  if (typeof error === 'object' && error && 'code' in error) {
+    if (error.code === 'permission-denied') return 'The operation was denied. Check your access and whether the record changed.';
+    if (error.code === 'unavailable' || error.code === 'auth/network-request-failed') return 'Connection lost. Reconnect and retry.';
+    if (String(error.code).startsWith('auth/')) return 'Sign-in could not be completed. Check your email and password.';
+    return 'The service could not complete the operation. Retry when connected.';
+  }
+  return error instanceof Error ? error.message : 'The operation could not be completed.';
+}
+export function useTask() {
+  const [message,setMessage]=useState(''), [busy,setBusy]=useState(false);
+  const running=useRef(false);
+  async function run(action:()=>Promise<void>) {
+    if(running.current) return;
+    running.current=true;
+    setBusy(true);setMessage('');
+    try {await action();} catch(e) {setMessage(explain(e));} finally {running.current=false;setBusy(false);}
+  }
+  return {message,busy,run,clear:()=>setMessage('')};
+}
+export function useAuth() {
+  const [user,setUser] = useState<User|null|undefined>(undefined);
+  useEffect(()=>onAuthStateChanged(auth,setUser),[]);
+  return user;
+}
+export function SignIn({kind,onTenant}:{kind:string;onTenant:(v:string)=>void}) {
+  const [bid,setBid]=useState('atlas'),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[notice,setNotice]=useState('');
+  const task=useTask();
+  const submit=(e:FormEvent)=>{e.preventDefault();void task.run(async()=>{
+    await firebase.ready;onTenant(bid.trim().toLowerCase());await signInWithEmailAndPassword(auth,email.trim(),password);
+  });};
+  return <main className="auth"><form onSubmit={submit}>
+    <Logo/><div><h1>{tr("Sign in")}</h1><p className="subtitle">{kind}</p></div>
+    <label>{tr("Business ID")}<input autoComplete="organization" value={bid} onChange={e=>setBid(e.target.value)} required pattern="[a-zA-Z0-9_-]{1,80}"/></label>
+    <label>{tr("Email")}<input type="email" autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} required/></label>
+    <label>{tr("Password")}<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/></label>
+    {task.message&&<p role="alert" className="error">{tr(task.message)}</p>}{notice&&<p role="status">{notice}</p>}
+    <button className="primary" disabled={task.busy}>{tr("Sign in")}</button>
+    <button type="button" disabled={task.busy||!email} onClick={()=>void task.run(async()=>{
+      await sendPasswordResetEmail(auth,email.trim());setNotice(usingEmulators?'Reset requested. In development, retrieve the link from the Auth emulator.':'If this account exists, check your email for a password reset link.');
+    })}>{tr("Reset password")}</button>
+  </form></main>;
+}
+export type Session = {user:User; bid:string; member:Membership; business:Business};
+export function useSession(user:User|null|undefined,bid:string,ownerOnly:boolean) {
+  const [business,setBusiness]=useState<Business>(),[member,setMember]=useState<Membership>(),[error,setError]=useState('');
+  useEffect(()=>{
+    setBusiness(undefined);setMember(undefined);setError('');
+    if(!user)return;
+    const fail=(e:unknown)=>setError(explain(e));
+    const stopMember=onSnapshot(storeDoc(db,bid,'members',user.uid),s=>{
+      const data=s.data() as Membership|undefined;
+      if(!data?.active || (ownerOnly&&data.role!=='owner')) {setMember(undefined);setError('This account does not have access to this workspace.');}
+      else {setMember(data);setError('');}
+    },fail);
+    return stopMember;
+  },[user,bid,ownerOnly]);
+  useEffect(()=>{
+    if(!member)return;
+    return onSnapshot(doc(db,'businesses',bid),s=>setBusiness(s.data() as Business),e=>setError(explain(e)));
+  },[member,bid]);
+  return {session:user&&business&&member&&!error?{user,bid,member,business}:undefined,error};
+}
+export const SessionWait=({error}:{error:string})=><main className="auth"><section className="stack"><Logo/><p role="status" className={error?'error':''}>{tr(error||'Loading workspace…')}</p><button onClick={()=>void signOut(auth)}>{tr("Sign out")}</button></section></main>;
+type Feed = {stores:{id:string;name:string}[]; products:Product[]; stocks:Stock[]; sales:Sale[]; payments:Payment[]; approvalRequests:Proposal[]; approvalDecisions:Decision[]; stockCounts:Count[]};
+const blank:Feed={stores:[],products:[],stocks:[],sales:[],payments:[],approvalRequests:[],approvalDecisions:[],stockCounts:[]};
+export function useFeed(session:Session,register=false) {
+  const [feed,setFeed]=useState<Feed>(blank),[error,setError]=useState(''),[pending,setPending]=useState(Object.keys(blank).length),[online,setOnline]=useState(navigator.onLine);
+  const {bid,member,user}=session;
+  useEffect(()=>{
+    const store=member.store??'main';
+    const lists=(Object.keys(blank) as (keyof Feed)[]).filter(name=>
+      !['approvalRequests','approvalDecisions'].includes(name) &&
+      (name!=='stockCounts'||!register) && (name!=='stores'||member.role==='owner'));
+    setFeed(blank);
+    setError('');
+    const confirmed=new Set<string>();
+    setPending(lists.length);
+    const listeners=lists.map(name=>{
+      const actor=member.role==='cashier'&&!['products','stocks'].includes(name)?user.uid:undefined;
+      const source=name==='stores'?collection(db,'businesses',bid,'stores'):
+        name==='stocks'&&store!=='main'&&register?query(collection(db,'businesses',bid,'stores',store,'stocks'),limit(1001)):items(db,bid,name,actor);
+      return onSnapshot(source as Query,{includeMetadataChanges:true},s=>{
+        setFeed(old=>({...old,[name]:s.docs.filter(d=>!d.metadata.hasPendingWrites).map(d=>({id:d.id,...d.data()}))}));
+        if(!s.metadata.fromCache)confirmed.add(name);else confirmed.delete(name);
+        setPending(lists.length-confirmed.size);
+      },e=>setError(explain(e)));
+    });
+    if(member.role==='cashier'&&store!=='main'){
+      listeners.push(onSnapshot(storeDoc(db,bid,'stores',store),snap=>{
+        if(snap.exists())setFeed(old=>({...old,stores:[{id:snap.id,name:snap.data().name}]}));
+      },e=>setError(explain(e))));
+    }
+    const network=()=>setOnline(navigator.onLine);
+    window.addEventListener('online',network);window.addEventListener('offline',network);
+    return ()=>{listeners.forEach(stop=>stop());window.removeEventListener('online',network);window.removeEventListener('offline',network);};
+  },[bid,member.role,member.store,user.uid,register]);
+  return {feed,error,online:online&&pending===0&&!error,loading:online&&pending>0&&!error};
+}
+export const Connectivity=({online,loading}:{online:boolean;loading?:boolean})=>
+  <span className={'tag '+(online?'ok':'warn')}><span className="status-dot"/>{tr(online?'Live':loading?'Syncing':'Offline')}</span>;
+export const time=(v:{toDate:()=>Date}|undefined,b:Business)=>v?new Intl.DateTimeFormat(language(),{dateStyle:'short',timeStyle:'short',timeZone:b.timezone}).format(v.toDate()):'';
+export const refLabel=(id:string)=>id.slice(0,8).toUpperCase();
+
+

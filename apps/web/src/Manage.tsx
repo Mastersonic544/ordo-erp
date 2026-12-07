@@ -1,0 +1,158 @@
+import { tr } from '../../../packages/contracts/language';
+import { useEffect,useState,type FormEvent } from 'react';
+import { deleteApp,initializeApp } from 'firebase/app';
+import { createUserWithEmailAndPassword,deleteUser,inMemoryPersistence,setPersistence,signInWithEmailAndPassword } from 'firebase/auth';
+import { collection,getDocFromServer,onSnapshot,runTransaction,setDoc,writeBatch } from 'firebase/firestore';
+import { makeAuth,parseMoney,parseUnitCost,stockDoc,storeDoc,tokens,type Product,type Membership } from '../../../packages/contracts/model';
+import { db,useTask,type Session } from '../../../packages/contracts/ui';
+import { parseVatRate,tunisiaVatRates } from '../../../packages/contracts/vat';
+
+type Store = {id:string;name:string};
+
+export function Manage({session,stores,products,mode,item,initialStore='main',online}:{session:Session;stores:Store[];products:Product[];mode:'item'|'manage';item?:Product;initialStore?:string;online:boolean}){
+  const task=useTask();
+  const [notice,setNotice]=useState('');
+  const configuredVat=item?.vatRateBps;
+  const [vatChoice,setVatChoice]=useState(()=>configuredVat===undefined?'':configuredVat===0?'0':
+    tunisiaVatRates.some(rate=>rate*100===configuredVat)?String(configuredVat/100):'custom');
+  const {bid,business}=session;
+  const [staff,setStaff]=useState<(Membership&{id:string;email?:string})[]>([]);
+  useEffect(()=>{
+    if(mode!=='manage')return;
+    return onSnapshot(collection(db,'businesses',bid,'members'),snapshot=>
+      setStaff(snapshot.docs.map(d=>({id:d.id,...d.data()} as Membership&{id:string;email?:string})).filter(m=>m.role==='cashier')));
+  },[bid,mode]);
+  const locations=[{id:'main',name:business.storeName},...stores];
+  function submit(e:FormEvent<HTMLFormElement>,action:(fields:FormData)=>Promise<string>){
+    e.preventDefault();
+    const form=e.currentTarget;
+    const data=new FormData(form);
+    void task.run(async()=>{
+      setNotice('');
+      setNotice(await action(data));
+      if(!item){form.reset();setVatChoice('');}
+    });
+  }
+  const value=(data:FormData,name:string)=>String(data.get(name)??'').trim();
+  const locationField=()=> <label>{tr("Store")}<select name="store" defaultValue={initialStore}>{locations.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>;
+  async function addItem(data:FormData) {
+    const field=(name:string)=>value(data,name);
+    const rate=field('vatChoice');
+    if(!rate&&!item)throw Error('Choose a TVA rate.');
+    const vat=rate?{vatRateBps:parseVatRate(rate==='custom'?field('customVat'):rate)}:{};
+    if(item){
+      const ref=storeDoc(db,bid,'products',item.id);
+      const price=parseMoney(field('price'),business.exponent),name=field('name');
+      if(!name||price<1||price>100_000_000)throw Error('Enter an item name and a valid selling price.');
+      await runTransaction(db,async t=>{
+        const latest=(await t.get(ref)).data();
+        if(latest?.version!==item.version)throw Error('The item changed. Reopen it and try again.');
+        t.update(ref,{name,category:field('category'),price,...vat,active:data.get('active')==='on',version:item.version+1});
+      });
+      return 'Item updated.';
+    }
+    const sku=crypto.randomUUID().toUpperCase(), barcode=field('barcode');
+    if(barcode&&!/^[A-Za-z0-9_-]{1,80}$/.test(barcode))throw Error('Use letters, digits, hyphens or underscores in the barcode.');
+    const id='sku_'+sku;
+    const product=storeDoc(db,bid,'products',id);
+    const batch=writeBatch(db);
+    const price=parseMoney(field('price'),business.exponent);
+    if(price<1||price>100_000_000)throw Error('Enter a selling price in range.');
+    const name=field('name');
+    if(!name)throw Error('Enter the item name.');
+    if(barcode&&products.some(p=>p.barcode.toLowerCase()===barcode.toLowerCase()))
+      throw Error('An item already uses this barcode.');
+    if(barcode)batch.set(storeDoc(db,bid,'barcodes',barcode.toLowerCase()),{product:id});
+    batch.set(product,{name,sku,barcode,category:field('category'),unit:'each',price,...vat,active:true,version:1});
+    const store=field('store');
+    const unitCost=parseUnitCost(field('unitCost'),business.exponent);
+    if(unitCost===undefined)throw Error('Enter the purchase price per unit.');
+    const costRef=crypto.randomUUID();
+    batch.set(storeDoc(db,bid,'stockCosts',costRef),{store,product:id,unitCost});
+    batch.set(stockDoc(db,bid,store,id),{quantity:Number(field('quantity')),threshold:Number(field('threshold')),version:1,costRef});
+    await batch.commit();
+    return 'Item added.';
+  }
+  async function addCashier(data:FormData){
+    const staffApp=initializeApp(tokens,'staff-'+crypto.randomUUID());
+    try{
+      const staffAuth=makeAuth(staffApp);
+      await setPersistence(staffAuth,inMemoryPersistence);
+      const email=value(data,'email').toLowerCase(),password=String(data.get('password')??'');
+      let created=false;
+      let account;
+      try{
+        account=await createUserWithEmailAndPassword(staffAuth,email,password);
+        created=true;
+      }catch(e){
+        if(!(e instanceof Error)||!('code' in e)||e.code!=='auth/email-already-in-use')throw e;
+        account=await signInWithEmailAndPassword(staffAuth,email,password);
+      }
+      const target=storeDoc(db,bid,'members',account.user.uid);
+      try{
+        await runTransaction(db,async t=>{
+          if((await t.get(target)).exists())throw Error('This account already belongs to this business.');
+          t.set(target,{email,active:true,role:'cashier',register:value(data,'register'),store:value(data,'store')});
+        });
+      }catch(e){
+        if(created){
+          const check=await getDocFromServer(target).catch(()=>undefined);
+          if(check&&!check.exists())await deleteUser(account.user).catch(()=>{});
+        }
+        throw e;
+      }
+      return 'Cashier access added.';
+    }finally{await deleteApp(staffApp);}
+  }
+  return <div className="stack"><h1>{mode==='item'?(item?'Edit item':'Add item'):'Stores and staff'}</h1>
+    {task.message&&<p role="alert" className="error">{tr(task.message)}</p>}{notice&&<p role="status" className="ok">{tr(notice)}</p>}
+    <div className="management-grid">
+    {mode==='item'?<form className="panel stack" onSubmit={e=>submit(e,addItem)}>
+      <label>{tr("Item name")}<input name="name" maxLength={120} defaultValue={item?.name} required/></label>
+      <div className="form-fields">
+        <label>{tr("Category")}<input name="category" maxLength={80} defaultValue={item?.category}/></label>
+        {!item&&<label>{tr("Barcode")}<input name="barcode" maxLength={80}/></label>}
+      </div>
+      <div className="form-fields">
+        <label>{tr("Selling price (TTC)")} ({business.currency})<input name="price" inputMode="decimal" defaultValue={item?(item.price/10**business.exponent).toFixed(business.exponent):undefined} required/></label>
+        <label>{tr("TVA rate")}<select name="vatChoice" value={vatChoice} onChange={e=>setVatChoice(e.target.value)} required={!item}>
+          <option value="" disabled>{tr(item?"TVA unconfigured":"Choose a TVA rate.")}</option>
+          <option value="0">{tr("No TVA")}</option>
+          {tunisiaVatRates.map(rate=><option key={rate} value={rate}>{rate}%</option>)}
+          <option value="custom">{tr("Custom")}</option>
+        </select></label>
+        {vatChoice==='custom'&&<label>{tr("Custom TVA rate (%)")}<input name="customVat" inputMode="decimal" defaultValue={configuredVat===undefined?undefined:String(configuredVat/100)} required/></label>}
+      </div>
+      <p className="quiet">{tr("Enter the price the customer pays, with any TVA already included.")}</p>
+      {!item&&<div className="form-fields">
+        <label>{tr("Purchase price per unit")} ({business.currency})<input name="unitCost" inputMode="decimal" required/></label>
+        <p className="quiet">{tr("Exclude only the supplier TVA your business can recover.")}</p>
+      </div>}
+      {item?<label className="row"><input type="checkbox" name="active" defaultChecked={item.active}/> {tr("Active item (uncheck to archive)")}</label>:<>{locationField()}<div className="form-fields"><label>{tr("Opening quantity")}<input name="quantity" type="number" min="0" max="1000000" step="1" defaultValue="0" required/></label><label>{tr("Low-stock threshold")}<input name="threshold" type="number" min="0" max="1000000" step="1" defaultValue="2" required/></label></div></>}
+      <button className="primary" disabled={!online||task.busy}>{item?tr("Save item"):tr("Add item")}</button>
+    </form>:<>
+      <section className="panel stack"><h2>{tr("Stores")}</h2><div className="lines">{locations.map(location=><p className="head" key={location.id}>{location.name}</p>)}</div></section>
+      <form className="panel stack" onSubmit={e=>submit(e,async data=>{
+        const name=value(data,'name');
+        if(!name)throw Error('Enter the store name.');
+        await setDoc(storeDoc(db,bid,'stores',crypto.randomUUID()),{name});
+        return 'Store added.';
+      })}><h2>{tr("Add store")}</h2><label>{tr("Store name")}<input name="name" maxLength={100} required/></label><button className="primary" disabled={!online||task.busy}>{tr("Add store")}</button></form>
+      <form className="panel stack" onSubmit={e=>submit(e,addCashier)}><h2>{tr("Add cashier")}</h2>{locationField()}
+        <label>{tr("Register ID")}<input name="register" maxLength={32} pattern="[A-Za-z0-9_-]+" required/></label>
+        <label>{tr("Email")}<input name="email" type="email" autoComplete="off" required/></label>
+        <label>{tr("Initial password")}<input name="password" type="password" autoComplete="new-password" minLength={12} required/></label>
+        <button className="primary" disabled={!online||task.busy}>{tr("Add cashier")}</button>
+      </form>
+      <section className="panel stack"><h2>{tr("Cashier access")}</h2>{staff.length===0&&<p className="quiet">{tr("No cashiers yet.")}</p>}
+        {staff.map(m=><div key={m.id} className="row between wrap"><div><strong>{m.email??m.id}</strong><br/><small>{locations.find(s=>s.id===(m.store??'main'))?.name} · {m.active?tr("Active"):tr("Disabled")}</small></div>
+          <button disabled={!online||task.busy} onClick={()=>void task.run(async()=>{
+            await setDoc(storeDoc(db,bid,'members',m.id),{role:'cashier',active:!m.active,store:m.store??'main',register:m.register,email:m.email??''});
+            setNotice(m.active?'Cashier access disabled.':'Cashier access restored.');
+          })}>{m.active?tr("Disable access"):tr("Restore access")}</button>
+        </div>)}</section>
+
+    </>}
+    </div></div>;
+}
+

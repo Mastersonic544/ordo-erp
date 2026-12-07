@@ -1,0 +1,51 @@
+body{font-size:14px}.register{min-height:100vh;display:grid;grid-template-columns:186px minmax(0,1fr);grid-template-rows:56px 1fr}.register>header{grid-column:1/-1;background:white;border-bottom:1px solid var(--line);padding:0 16px}.register aside.rail{display:flex;flex-direction:column;gap:6px;border-inline-end:1px solid var(--line);background:white;padding:16px 10px}.rail button{display:flex;align-items:center;text-align:start;gap:10px;font-size:14px}.rail .logout{margin-top:auto}.register main{padding:16px;min-width:0}.board{display:grid;grid-template-columns:minmax(0,1fr) 312px;gap:14px;align-items:start}.board section{min-width:0}.board .panel{padding:12px}.checkout{position:sticky;top:12px}.checkout .grand{font-size:27px;line-height:1.2}.table{width:100%;border-collapse:collapse;text-align:start}.table th,.table td{text-align:start;padding:7px 5px;border-bottom:1px solid var(--line);vertical-align:middle}.table th{font-size:12px;color:var(--muted)}.table td.number,.table th.number{text-align:end;white-space:nowrap}.table button{padding:5px 8px}.table tr:last-child td{border-bottom:0}.basket input{width:72px}.catalog .fit{width:auto;max-width:138px}.workspace{max-width:900px}.workspace .panel{padding:14px}.search-tools>*:first-child{flex:1}.search-tools select{width:135px}.catalog .body-rows{max-height:310px;overflow:auto}.rail .icon{width:17px;height:17px}.title-line{margin-bottom:12px}.receipt h1{margin:0 0 8px}.catalog h2,.basket h2{margin-bottom:6px}.checkout .detail{border-block:1px solid var(--line);padding:10px 0}.checkout button{min-height:38px}.status-line{min-height:20px}@media(max-width:1120px){.register{grid-template-columns:150px minmax(0,1fr)}.board{grid-template-columns:minmax(0,1fr) 276px;gap:10px}.register main{padding:12px}}
+@media(max-height:650px){.catalog .body-rows{max-height:180px}.catalog .table thead{position:sticky;top:0;background:white}.register main{padding-block:10px}}
+
+
+.basket-line{padding:9px 0}
+.basket-line .row{flex-wrap:wrap}
+.sale-complete{padding:10px 12px}
+.register .receipt table{margin-block:8px}
+@media(max-width:920px){
+  .register{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto 1fr}
+  .register>header{padding:10px 14px}
+  .register aside.rail{flex-direction:row;flex-wrap:wrap;border-inline-end:0;border-bottom:1px solid var(--line);padding:8px}
+  .rail .logout{margin-top:0;margin-inline-start:auto}
+}
+@media(max-width:650px){
+  .register .board{display:flex;flex-direction:column;align-items:stretch}
+  .register .checkout{position:static}
+  .register .shortcuts{display:none}
+  .register .table th,.register .table td{padding-inline:3px}
+  .register .search-tools{flex-wrap:wrap}
+  .register .search-tools>*:first-child{min-width:165px}
+  .register .checkout button,.register .table button,.register .checkout input,.register .rail button{min-height:44px}
+}
+@media print{
+  .register,.owner-workspace{display:block}
+  .register>header,.register>.rail,.owner-workspace>header,.owner-workspace>nav{display:none}
+  .register .register-content,.owner-workspace main{max-width:none;padding:0}
+  .receipt{position:static;padding:0;margin:0}
+    #root>*{animation:none!important}
+  main:has(.receipt)>*:not(.receipt,:has(.receipt)),
+  .register-content:has(.receipt)>*:not(.receipt),
+  .panel:has(.receipt)>*:not(.receipt),
+  .embedded-register .rail,.store-picker{display:none}
+  .panel:has(.receipt){border:0;padding:0}
+  .receipt .table tr{break-inside:avoid}
+}
+
+.catalog-grid{list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:8px;padding:0;margin:10px 0}
+.catalog-grid>li{display:flex;min-width:0}
+.catalog-item{display:flex;flex-direction:column;align-items:stretch;text-align:left;gap:5px;width:100%;min-height:116px;padding:10px;overflow-wrap:anywhere}
+.catalog-item>small{font-weight:400}
+.catalog-item:disabled{opacity:.78}
+.catalog-meta,.catalog-action{display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap}
+.catalog-meta{margin-top:auto}
+.catalog-action{border-top:1px solid var(--line);padding-top:6px;color:var(--action);font-size:12px}
+.catalog-item:disabled .catalog-action{color:var(--muted)}
+.quantity-controls{display:flex;align-items:center;gap:4px}
+.quantity-controls button,.cart-controls>button{min-height:44px;min-width:44px}
+.quantity-controls input{width:54px;min-height:44px;padding-inline:2px;text-align:center;appearance:textfield}
+.quantity-controls input::-webkit-inner-spin-button{appearance:none}
+@media(max-width:760px){.catalog .body-rows{max-height:none}}

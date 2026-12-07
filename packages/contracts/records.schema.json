@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ORDO MVP persisted records, with Firestore timestamps serialized as RFC 3339 strings",
+  "oneOf": [{"$ref":"#/$defs/sale"},{"$ref":"#/$defs/payment"},{"$ref":"#/$defs/request"},{"$ref":"#/$defs/count"}],
+  "$defs": {
+    "id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,80}$"},
+    "amount":{"type":"integer","minimum":1,"maximum":100000000000},
+    "created":{"type":"string","format":"date-time"},
+    "reason":{"type":"string","minLength":3,"maxLength":240},
+    "sale":{
+      "type":"object","additionalProperties":false,
+      "required":["actor","register","product","name","quantity","price","total","currency","productVersion","method","received","low","createdAt"],
+      "properties":{
+        "actor":{"$ref":"#/$defs/id"},"register":{"$ref":"#/$defs/id"},"product":{"$ref":"#/$defs/id"},"name":{"type":"string"},
+        "quantity":{"type":"integer","minimum":1,"maximum":999},"price":{"type":"integer","minimum":1,"maximum":100000000},
+        "total":{"$ref":"#/$defs/amount"},"currency":{"type":"string","pattern":"^[A-Z]{3}$"},"productVersion":{"type":"integer","minimum":1},
+        "method":{"enum":["cash","unpaid"]},"received":{"type":"integer","minimum":0,"maximum":100000000000},
+        "low":{"type":"boolean"},"createdAt":{"$ref":"#/$defs/created"}
+      },
+      "if":{"properties":{"method":{"const":"unpaid"}}},"then":{"properties":{"received":{"const":0}}}
+    },
+    "payment":{
+      "type":"object","additionalProperties":false,"required":["actor","amount","method","approval","createdAt"],
+      "properties":{"actor":{"$ref":"#/$defs/id"},"amount":{"$ref":"#/$defs/amount"},"method":{"const":"cash"},
+        "approval":{"anyOf":[{"const":""},{"$ref":"#/$defs/id"}]},"createdAt":{"$ref":"#/$defs/created"}}
+    },
+    "request":{
+      "type":"object","additionalProperties":false,
+      "required":["actor","sale","register","amount","attempt","reason","operation","expectedVersion","createdAt"],
+      "properties":{"actor":{"$ref":"#/$defs/id"},"sale":{"$ref":"#/$defs/id"},"register":{"$ref":"#/$defs/id"},"amount":{"$ref":"#/$defs/amount"},
+        "attempt":{"type":"integer","minimum":1,"maximum":999},"reason":{"$ref":"#/$defs/reason"},"operation":{"const":"recordCash"},
+        "expectedVersion":{"const":1},"createdAt":{"$ref":"#/$defs/created"}}
+    },
+    "count":{
+      "type":"object","additionalProperties":false,"required":["actor","product","quantity","prior","version","reason","low","createdAt"],
+      "properties":{"actor":{"$ref":"#/$defs/id"},"product":{"$ref":"#/$defs/id"},"quantity":{"type":"integer","minimum":0,"maximum":1000000},
+        "prior":{"type":"integer","minimum":0,"maximum":1000000},"version":{"type":"integer","minimum":1},"reason":{"$ref":"#/$defs/reason"},
+        "low":{"type":"boolean"},"createdAt":{"$ref":"#/$defs/created"}}
+    }
+  }
+}

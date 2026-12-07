@@ -1,0 +1,10 @@
+{
+  "business": {"name":"Atlas Supply","currency":"TND","exponent":3,"timezone":"Africa/Tunis","storeName":"Central Store"},
+  "products": {
+    "coffee":{"name":"Ground coffee 250 g","sku":"COF-250","barcode":"6190000000012","category":"Pantry","unit":"pack","price":12500,"active":true,"version":1,"quantity":6,"threshold":5},
+    "tea":{"name":"Mint tea 20 bags","sku":"TEA-020","barcode":"6190000000029","category":"Pantry","unit":"box","price":6800,"active":true,"version":1,"quantity":24,"threshold":6},
+    "soap":{"name":"Olive oil soap 100 g","sku":"SOP-100","barcode":"6190000000036","category":"Household","unit":"bar","price":4500,"active":true,"version":1,"quantity":4,"threshold":3},
+    "water":{"name":"Still water 1.5 L","sku":"WTR-150","barcode":"6190000000043","category":"Drinks","unit":"bottle","price":1200,"active":true,"version":1,"quantity":36,"threshold":10},
+    "dates":{"name":"Deglet Nour dates 500 g","sku":"DAT-500","barcode":"6190000000050","category":"Pantry","unit":"box","price":9800,"active":true,"version":1,"quantity":0,"threshold":4}
+  }
+}

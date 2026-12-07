@@ -1,0 +1,271 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    match /businesses/{bid} {
+      function path(group, id) {
+        return /databases/$(db)/documents/businesses/$(bid)/$(group)/$(id);
+      }
+      function member() {
+        return get(path('members', request.auth.uid)).data;
+      }
+      function active() {
+        return request.auth != null && member().active == true;
+      }
+      function owner() {
+        return active() && member().role == 'owner';
+      }
+      function operator() {
+        return active() && member().role in ['cashier', 'owner'];
+      }
+      function location() {
+        return member().get('store', 'main');
+      }
+      function stockPath(store, product) {
+        return store == 'main' ? path('stocks', product)
+          : /databases/$(db)/documents/businesses/$(bid)/stores/$(store)/stocks/$(product);
+      }
+      function own(data) {
+        return operator() && data.actor == request.auth.uid;
+      }
+      function id(value) {
+        return value is string && value.matches('[A-Za-z0-9_-]{1,80}');
+      }
+      function timestamp(value) {
+        return value == request.time;
+      }
+      function reason(value) {
+        return value is string && value.size() >= 3 && value.size() <= 240;
+      }
+      function newInBatch(doc) {
+        return !exists(doc) && existsAfter(doc);
+      }
+      allow get: if active();
+      match /members/{uid} {
+        allow get: if request.auth != null && (request.auth.uid == uid || owner());
+        allow list: if owner();
+        allow create, update: if owner() && id(uid)
+          && (resource == null || resource.data.role == 'cashier')
+          && request.resource.data.keys().hasOnly(['role','active','register','store','email'])
+          && request.resource.data.role == 'cashier' && request.resource.data.active is bool
+          && id(request.resource.data.register) && id(request.resource.data.store)
+          && request.resource.data.email is string && request.resource.data.email.size() <= 254
+          && (request.resource.data.store == 'main' || exists(path('stores', request.resource.data.store)));
+      }
+      match /products/{pid} {
+        allow get, list: if active();
+        allow create: if owner() && id(pid) && validProduct()
+          && pid == 'sku_' + request.resource.data.sku
+          && (request.resource.data.barcode == '' || newInBatch(path('barcodes', request.resource.data.barcode.lower()))
+            && getAfter(path('barcodes', request.resource.data.barcode.lower())).data.product == pid);
+        allow update: if owner() && validProduct()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','category','price','active','version','vatRateBps']);
+      }
+      match /barcodes/{barcode} {
+        allow create: if owner() && id(barcode) && request.resource.data.keys().hasOnly(['product'])
+          && id(request.resource.data.product) && newInBatch(path('products', request.resource.data.product))
+          && getAfter(path('products', request.resource.data.product)).data.barcode.lower() == barcode;
+      }
+      function validProduct() {
+        let p = request.resource.data;
+        return p.keys().hasOnly(['name','sku','barcode','category','unit','price','active','version','vatRateBps'])
+          && p.name is string && p.name.size() >= 1 && p.name.size() <= 120
+          && p.sku is string && p.sku.size() >= 1 && p.sku.size() <= 80
+          && p.barcode is string && p.barcode.size() <= 80
+          && p.category is string && p.category.size() <= 80 && (resource == null ? p.unit == 'each' : p.unit == resource.data.unit)
+          && p.price is int && p.price >= 1 && p.price <= 100000000 && p.active is bool
+          && (!('vatRateBps' in p) || (p.vatRateBps is int && p.vatRateBps >= 0 && p.vatRateBps <= 10000))
+          && p.version == (resource == null ? 1 : resource.data.version + 1);
+      }
+      match /stores/{store} {
+        allow get: if owner() || (operator() && location() == store);
+        allow list: if owner();
+        allow create: if owner() && id(store) && store != 'main'
+          && request.resource.data.keys().hasOnly(['name'])
+          && request.resource.data.name is string && request.resource.data.name.size() >= 1
+          && request.resource.data.name.size() <= 100;
+        match /stocks/{pid} {
+          allow get, list: if owner() || (operator() && location() == store);
+          allow create: if owner() && exists(path('stores', store)) && validNewStock(pid, store);
+          allow update: if (operator() && (owner() || location() == store) && validBasketStock(store, pid))
+            || (owner() && request.resource.data.kind == 'count' && validStock(pid, store));
+        }
+      }
+      function validNewStock(pid, store) {
+        let s = request.resource.data;
+        return existsAfter(path('products', pid))
+          && s.keys().hasOnly(['quantity','threshold','version','costRef']) && s.version == 1
+          && validCostReference(s, '', store, pid)
+          && s.quantity is int && s.quantity >= 0 && s.quantity <= 1000000
+          && s.threshold is int && s.threshold >= 0 && s.threshold <= 1000000;
+      }
+      match /stockCosts/{cid} {
+        allow get: if owner();
+        allow create: if owner() && id(cid)
+          && request.resource.data.keys().hasOnly(['product','store','unitCost'])
+          && id(request.resource.data.store) && id(request.resource.data.product)
+          && request.resource.data.unitCost is int && request.resource.data.unitCost >= 0
+          && request.resource.data.unitCost <= 100000000;
+      }
+      function validCostReference(stock, previous, store, product) {
+        let cost = stock.get('costRef', '');
+        return cost == previous || (id(cost) && newInBatch(path('stockCosts', cost))
+          && getAfter(path('stockCosts', cost)).data.product == product
+          && getAfter(path('stockCosts', cost)).data.store == store);
+      }
+      match /productPrivate/{pid} {
+        allow get, list: if owner();
+      }
+      match /stocks/{pid} {
+        allow get, list: if owner() || (operator() && location() == 'main');
+        allow create: if owner() && validNewStock(pid, 'main');
+        allow update: if operator() && location() == 'main'
+          && (request.resource.data.kind == 'basket' ? validBasketStock('main', pid) : validStock(pid, 'main'));
+      }
+      function validStock(pid, store) {
+        let stock = request.resource.data;
+        let prior = resource.data;
+        let movement = path(stock.kind == 'sale' ? 'sales' : 'stockCounts', stock.ref);
+        let source = getAfter(movement).data;
+        return stock.diff(prior).affectedKeys().hasOnly(['quantity','version','kind','ref','threshold','updatedAt','costRef'])
+          && stock.version == prior.version + 1 && timestamp(stock.updatedAt)
+          && stock.quantity is int && stock.quantity >= 0 && stock.quantity <= 1000000
+          && id(stock.ref) && newInBatch(movement)
+          && source.product == pid && source.actor == request.auth.uid && source.get('store','main') == store
+          && ((stock.kind == 'sale' && stock.get('costRef','') == prior.get('costRef','') && stock.threshold == prior.threshold && stock.quantity == prior.quantity - source.quantity)
+            || (stock.kind == 'count' && owner() && validCostReference(stock, prior.get('costRef',''), store, pid) && stock.quantity == source.quantity && stock.threshold == source.get('threshold',prior.threshold)));
+      }
+      function validBasketStock(store, pid) {
+        let stock = request.resource.data;
+        let prior = resource.data;
+        let receipt = path('sales', stock.ref);
+        let sale = getAfter(receipt).data;
+        let line = sale.lines[stock.line];
+        let product = get(path('products', pid)).data;
+        return stock.diff(prior).affectedKeys().hasOnly(['quantity','version','kind','ref','line','updatedAt'])
+          && stock.kind == 'basket' && stock.version == prior.version + 1 && timestamp(stock.updatedAt)
+          && id(stock.ref) && stock.line is int && stock.line >= 0 && stock.line < sale.lines.size()
+          && newInBatch(receipt) && sale.store == store && sale.actor == request.auth.uid
+          && line.product == pid && line.keys().hasOnly(['product','name','price','quantity','productVersion','low','costRef','vatRateBps','vatAmount'])
+          && line.get('costRef','') == prior.get('costRef','')
+          && line.name == product.name && line.price == product.price && line.productVersion == product.version
+          && product.active == true && line.price is int && line.price >= 1 && line.price <= 100000000
+          && line.quantity is int && line.quantity >= 1 && line.quantity <= 999
+          && validBasketVat(line, product)
+          && stock.quantity == prior.quantity - line.quantity && stock.quantity >= 0
+          && line.low == (prior.quantity > prior.threshold && stock.quantity <= prior.threshold);
+      }
+      function validBasketVat(line, product) {
+        let rate = product.get('vatRateBps', -1);
+        let amount = line.get('vatAmount', -1);
+        let denominator = 10000 + rate;
+        let rounded = 2 * line.price * line.quantity * rate + denominator;
+        return rate == -1 ? !line.keys().hasAny(['vatRateBps','vatAmount'])
+          : line.vatRateBps == rate && amount is int && amount >= 0
+            && 2 * amount * denominator <= rounded && rounded < 2 * (amount + 1) * denominator;
+      }
+      match /sales/{sid} {
+        allow get: if owner() || (operator() && (resource == null || resource.data.actor == request.auth.uid));
+        allow list: if owner() || own(resource.data);
+        allow create: if operator() && id(sid) && (request.resource.data.keys().hasAny(['lines']) ? validBasket(sid) : (location() == 'main' && validSale(sid)));
+      }
+      function lineTotal(lines, i) {
+        return i < lines.size() ? lines[i].quantity * lines[i].price : 0;
+      }
+      function lineLow(lines, i) {
+        return i < lines.size() && lines[i].low;
+      }
+      function hasBasketStock(sale, sid, i) {
+        let product = sale.lines[i].product;
+        let sp = stockPath(sale.store, product);
+        let after = getAfter(sp).data;
+        return id(product) && after.version == get(sp).data.version + 1
+          && after.kind == 'basket' && after.ref == sid && after.line == i;
+      }
+      function validBasket(sid) {
+        let sale = request.resource.data;
+        let lines = sale.lines;
+        let payment = path('payments', sid);
+        return sale.keys().hasOnly(['actor','register','store','product','name','quantity','price','productVersion','low','lines','customer','total','currency','method','received','createdAt'])
+          && lines is list && lines.size() >= 1 && lines.size() <= 4
+          && sale.actor == request.auth.uid && sale.register == member().register && (owner() || sale.store == location())
+          && sale.currency == get(/databases/$(db)/documents/businesses/$(bid)).data.currency
+          && sale.product == lines[0].product && sale.name == lines[0].name && sale.quantity == lines[0].quantity
+          && sale.price == lines[0].price && sale.productVersion == lines[0].productVersion
+          && sale.customer is string && sale.customer.size() <= 120 && (sale.method == 'cash' || sale.customer.size() > 0)
+          && sale.low == (lineLow(lines,0) || lineLow(lines,1) || lineLow(lines,2) || lineLow(lines,3))
+          && sale.total == lineTotal(lines,0) + lineTotal(lines,1) + lineTotal(lines,2) + lineTotal(lines,3)
+          && timestamp(sale.createdAt) && hasBasketStock(sale,sid,0)
+          && (lines.size() < 2 || hasBasketStock(sale,sid,1))
+          && (lines.size() < 3 || hasBasketStock(sale,sid,2))
+          && (lines.size() < 4 || hasBasketStock(sale,sid,3))
+          && ((sale.method == 'unpaid' && sale.received == 0 && !existsAfter(payment))
+            || (sale.method == 'cash' && sale.received is int && sale.received >= sale.total
+              && sale.received <= 100000000000 && newInBatch(payment)));
+      }
+      function validSale(sid) {
+        let sale = request.resource.data;
+        let product = get(path('products', sale.product)).data;
+        let stockPath = path('stocks', sale.product);
+        let stock = get(stockPath).data;
+        let after = getAfter(stockPath).data;
+        let payment = path('payments', sid);
+        return sale.keys().hasOnly(['actor','register','product','name','quantity','price','total','currency','productVersion','method','received','low','createdAt'])
+          && sale.actor == request.auth.uid && sale.register == member().register && id(sale.product)
+          && product.active == true && sale.name == product.name && sale.price == product.price
+          && product.price is int && product.price >= 1 && product.price <= 100000000
+          && sale.productVersion == product.version && !('vatRateBps' in product)
+          && sale.currency == get(/databases/$(db)/documents/businesses/$(bid)).data.currency
+          && sale.quantity is int && sale.quantity >= 1 && sale.quantity <= 999
+          && sale.total is int && sale.total == sale.price * sale.quantity
+          && stock.get('costRef','') == '' && after.version == stock.version + 1 && after.ref == sid && after.kind == 'sale'
+          && after.quantity == stock.quantity - sale.quantity && after.quantity >= 0
+          && sale.low == (stock.quantity > stock.threshold && after.quantity <= stock.threshold)
+          && timestamp(sale.createdAt)
+          && ((sale.method == 'unpaid' && sale.received == 0 && !existsAfter(payment))
+            || (sale.method == 'cash' && sale.received is int && sale.received >= sale.total
+              && sale.received <= 100000000000 && newInBatch(payment)));
+      }
+      match /stockCounts/{cid} {
+        allow get, list: if owner();
+        allow create: if owner() && id(cid) && validCount(cid);
+      }
+      function validCount(cid) {
+        let count = request.resource.data;
+        let p = stockPath(count.get('store','main'), count.product);
+        let before = get(p).data;
+        let after = getAfter(p).data;
+        let threshold = count.get('threshold',before.threshold);
+        return count.keys().hasOnly(['actor','product','quantity','prior','version','reason','createdAt','low','store','threshold','priorThreshold'])
+          && count.actor == request.auth.uid && id(count.product) && reason(count.reason)
+          && count.version == before.version && count.prior == before.quantity
+          && count.get('priorThreshold',before.threshold) == before.threshold
+          && threshold is int && threshold >= 0 && threshold <= 1000000 && after.threshold == threshold
+          && (count.quantity != before.quantity || threshold != before.threshold || after.get('costRef','') != before.get('costRef','')) && after.quantity == count.quantity
+          && after.version == before.version + 1 && after.ref == cid && after.kind == 'count'
+          && count.low == (before.quantity > before.threshold && count.quantity <= threshold)
+          && timestamp(count.createdAt);
+      }
+      match /payments/{sid} {
+        allow get: if owner() || (operator() && (resource == null || resource.data.actor == request.auth.uid));
+        allow list: if owner() || own(resource.data);
+        allow create: if operator() && id(sid) && validPayment(sid);
+      }
+      function validPayment(sid) {
+        let data = request.resource.data;
+        let salePath = path('sales', sid);
+        let sale = getAfter(salePath).data;
+        return data.keys().hasOnly(['actor','amount','method','createdAt','approval','recordedBy'])
+          && (data.actor == request.auth.uid || (owner() && data.approval == '')) && sale.actor == data.actor
+          && data.amount == sale.total && data.method == 'cash' && timestamp(data.createdAt)
+          && ((data.approval == '' && sale.method == 'cash' && !data.keys().hasAny(['recordedBy']) && newInBatch(salePath))
+            || (data.approval == '' && sale.method == 'unpaid' && exists(salePath) && data.recordedBy == request.auth.uid));
+      }
+      match /approvalRequests/{rid} {
+        allow get, list: if owner() || own(resource.data);
+      }
+      match /approvalDecisions/{rid} {
+        allow get, list: if owner() || own(resource.data);
+      }
+    }
+  }
+}
