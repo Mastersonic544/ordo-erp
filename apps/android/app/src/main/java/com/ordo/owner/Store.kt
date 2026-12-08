@@ -53,9 +53,9 @@ internal class Store(val db: FirebaseFirestore, val bid: String, val uid: String
     val root = db.collection("businesses").document(bid)
     fun list(group: String) = root.collection(group)
     fun ref(group: String, id: String) = list(group).document(id)
-    suspend fun count(base: DocumentSnapshot, quantity: Long, reason: String, countId: String, unitCost: Long? = null) {
+    suspend fun count(base: DocumentSnapshot, quantity: Long, reason: String, countId: String, unitCost: Long? = null, storeId: String = "main") {
         require(quantity in 0..1_000_000 && reason.trim().length in 3..240) { "Enter a whole quantity and a reason." }
-        val stock = ref("stocks", base.id)
+        val stock = if(storeId=="main")ref("stocks",base.id) else ref("stores",storeId).collection("stocks").document(base.id)
         val record = ref("stockCounts", countId)
         db.runTransaction { tx ->
             if (tx.get(record).exists()) return@runTransaction
@@ -66,12 +66,12 @@ internal class Store(val db: FirebaseFirestore, val bid: String, val uid: String
             check(version == base.num("version")) { "Stock changed. Reopen the item and recount." }
             require(quantity != prior || unitCost != null) { "System stock already matches the count." }
             tx.set(record, mapOf("actor" to uid, "product" to base.id, "quantity" to quantity,
-                "prior" to prior, "version" to version, "reason" to reason.trim(),
+                "prior" to prior, "version" to version, "reason" to reason.trim(), "store" to storeId,
                 "createdAt" to FieldValue.serverTimestamp(), "low" to (prior > threshold && quantity <= threshold)))
             val changes = mutableMapOf<String, Any>("quantity" to quantity, "version" to version + 1,
                 "kind" to "count", "ref" to countId, "updatedAt" to FieldValue.serverTimestamp())
             if(unitCost!=null){
-                tx.set(ref("stockCosts",countId),mapOf("product" to base.id,"store" to "main","unitCost" to unitCost))
+                tx.set(ref("stockCosts",countId),mapOf("product" to base.id,"store" to storeId,"unitCost" to unitCost))
                 changes["costRef"]=countId
             }
             tx.update(stock,changes)

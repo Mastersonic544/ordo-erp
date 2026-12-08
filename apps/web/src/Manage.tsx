@@ -3,24 +3,26 @@ import { useEffect,useState,type FormEvent } from 'react';
 import { deleteApp,initializeApp } from 'firebase/app';
 import { createUserWithEmailAndPassword,deleteUser,inMemoryPersistence,setPersistence,signInWithEmailAndPassword } from 'firebase/auth';
 import { collection,getDocFromServer,onSnapshot,runTransaction,setDoc,writeBatch } from 'firebase/firestore';
-import { makeAuth,parseMoney,parseUnitCost,stockDoc,storeDoc,tokens,type Product,type Membership } from '../../../packages/contracts/model';
+import { makeAuth,parseMoney,parseUnitCost,stockDoc,storeDoc,tokens,usingEmulators,type Product,type Membership } from '../../../packages/contracts/model';
 import { db,useTask,type Session } from '../../../packages/contracts/ui';
 import { parseVatRate,tunisiaVatRates } from '../../../packages/contracts/vat';
 
 type Store = {id:string;name:string};
+type Cashier = Membership&{id:string;email?:string;name?:string};
 
-export function Manage({session,stores,products,mode,item,initialStore='main',online}:{session:Session;stores:Store[];products:Product[];mode:'item'|'manage';item?:Product;initialStore?:string;online:boolean}){
+export function Manage({session,stores,products,mode,item,initialStore='main',online,staffId,onStore,onStaff}:{session:Session;stores:Store[];products:Product[];mode:'item'|'manage';item?:Product;initialStore?:string;online:boolean;staffId?:string;onStore?:(id:string)=>void;onStaff?:(id:string)=>void}){
   const task=useTask();
   const [notice,setNotice]=useState('');
   const configuredVat=item?.vatRateBps;
   const [vatChoice,setVatChoice]=useState(()=>configuredVat===undefined?'':configuredVat===0?'0':
     tunisiaVatRates.some(rate=>rate*100===configuredVat)?String(configuredVat/100):'custom');
   const {bid,business}=session;
-  const [staff,setStaff]=useState<(Membership&{id:string;email?:string})[]>([]);
+  const [staff,setStaff]=useState<Cashier[]>();
+  const selected=staff?.find(cashier=>cashier.id===staffId);
   useEffect(()=>{
     if(mode!=='manage')return;
     return onSnapshot(collection(db,'businesses',bid,'members'),snapshot=>
-      setStaff(snapshot.docs.map(d=>({id:d.id,...d.data()} as Membership&{id:string;email?:string})).filter(m=>m.role==='cashier')));
+      setStaff(snapshot.docs.map(d=>({id:d.id,...d.data()} as Cashier)).filter(m=>m.role==='cashier')));
   },[bid,mode]);
   const locations=[{id:'main',name:business.storeName},...stores];
   function submit(e:FormEvent<HTMLFormElement>,action:(fields:FormData)=>Promise<string>){
@@ -30,11 +32,11 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
     void task.run(async()=>{
       setNotice('');
       setNotice(await action(data));
-      if(!item){form.reset();setVatChoice('');}
+      if(!item&&!staffId){form.reset();setVatChoice('');}
     });
   }
   const value=(data:FormData,name:string)=>String(data.get(name)??'').trim();
-  const locationField=()=> <label>{tr("Store")}<select name="store" defaultValue={initialStore}>{locations.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>;
+  const locationField=(initial=initialStore)=> <label>{tr("Store")}<select name="store" defaultValue={initial}>{locations.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>;
   async function addItem(data:FormData) {
     const field=(name:string)=>value(data,name);
     const rate=field('vatChoice');
@@ -92,7 +94,7 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
       try{
         await runTransaction(db,async t=>{
           if((await t.get(target)).exists())throw Error('This account already belongs to this business.');
-          t.set(target,{email,active:true,role:'cashier',register:value(data,'register'),store:value(data,'store')});
+          t.set(target,{email,name:value(data,'name'),active:true,role:'cashier',register:value(data,'register'),store:value(data,'store')});
         });
       }catch(e){
         if(created){
@@ -104,6 +106,62 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
       return 'Cashier access added.';
     }finally{await deleteApp(staffApp);}
   }
+  async function saveCashier(data:FormData) {
+    if(!selected)throw Error('Cashier unavailable.');
+    const ref=storeDoc(db,bid,'members',selected.id);
+    const name=value(data,'name');
+    if(!name)throw Error('Enter the cashier name.');
+    await setDoc(ref,{name,store:value(data,'store'),register:value(data,'register')},{merge:true});
+    return 'Cashier details updated.';
+  }
+  async function changeCashierLogin(data:FormData) {
+    if(!selected)throw Error('Cashier unavailable.');
+    const email=value(data,'email').toLowerCase();
+    const password=String(data.get('password')??'');
+    if(!email&&!password)throw Error('Enter a new email or password.');
+    const result=await fetch('/api/cashier-login',{
+      method:'POST',
+      headers:{Authorization:'Bearer '+await session.user.getIdToken(),'Content-Type':'application/json'},
+      body:JSON.stringify({business:bid,uid:selected.id,...(email?{email}:{}),...(password?{password}:{})}),
+    });
+    const response=await result.json();
+    if(!result.ok)throw Error(response.error??'Cashier sign-in details could not be updated.');
+    return 'Cashier sign-in details updated.';
+  }
+  if(staffId)return <div className="stack">
+    <h1>{selected?.name||selected?.email||tr("Cashier access")}</h1>
+    {task.message&&<p role="alert" className="error">{tr(task.message)}</p>}
+    {notice&&<p role="status" className="ok">{tr(notice)}</p>}
+    {selected?<div className="management-grid">
+      <form key={selected.id} className="panel stack" onSubmit={e=>submit(e,saveCashier)}>
+        <h2>{tr("Cashier details")}</h2>
+        <label>{tr("Cashier name")}<input name="name" maxLength={100} defaultValue={selected.name} required/></label>
+        {locationField(selected.store??'main')}
+        <label>{tr("Register ID")}<input name="register" maxLength={32} pattern="[A-Za-z0-9_\-]+" defaultValue={selected.register} required/></label>
+        <button className="primary" disabled={!online||task.busy}>{tr("Save cashier")}</button>
+      </form>
+      <section className="panel stack">
+        <h2>{tr("Cashier access")}</h2>
+        <p>{tr(selected.active?"Active":"Disabled")}</p>
+        <button disabled={!online||task.busy} onClick={()=>void task.run(async()=>{
+          await setDoc(storeDoc(db,bid,'members',selected.id),{active:!selected.active},{merge:true});
+          setNotice(selected.active?'Cashier access disabled.':'Cashier access restored.');
+        })}>{tr(selected.active?"Disable access":"Restore access")}</button>
+      </section>
+      {!usingEmulators&&<form className="panel stack" onSubmit={e=>{
+        e.preventDefault();
+        const form=e.currentTarget;
+        const data=new FormData(form);
+        void task.run(async()=>{setNotice('');setNotice(await changeCashierLogin(data));form.reset();});
+      }}>
+        <h2>{tr("Cashier sign-in")}</h2>
+        <p className="quiet">{selected.email}</p>
+        <label>{tr("New email")}<input type="email" name="email" maxLength={254} autoComplete="off"/></label>
+        <label>{tr("New password")}<input type="password" name="password" minLength={8} maxLength={128} autoComplete="new-password"/></label>
+        <button className="primary" disabled={!online||task.busy}>{tr("Update sign-in")}</button>
+      </form>}
+    </div>:<p role="status">{tr(staff?"Cashier unavailable.":"Loading cashier…")}</p>}
+  </div>;
   return <div className="stack"><h1>{mode==='item'?(item?'Edit item':'Add item'):'Stores and staff'}</h1>
     {task.message&&<p role="alert" className="error">{tr(task.message)}</p>}{notice&&<p role="status" className="ok">{tr(notice)}</p>}
     <div className="management-grid">
@@ -131,7 +189,7 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
       {item?<label className="row"><input type="checkbox" name="active" defaultChecked={item.active}/> {tr("Active item (uncheck to archive)")}</label>:<>{locationField()}<div className="form-fields"><label>{tr("Opening quantity")}<input name="quantity" type="number" min="0" max="1000000" step="1" defaultValue="0" required/></label><label>{tr("Low-stock threshold")}<input name="threshold" type="number" min="0" max="1000000" step="1" defaultValue="2" required/></label></div></>}
       <button className="primary" disabled={!online||task.busy}>{item?tr("Save item"):tr("Add item")}</button>
     </form>:<>
-      <section className="panel stack"><h2>{tr("Stores")}</h2><div className="lines">{locations.map(location=><p className="head" key={location.id}>{location.name}</p>)}</div></section>
+      <section className="panel stack"><h2>{tr("Stores")}</h2><div className="lines">{locations.map(location=><button className="list-button" key={location.id} onClick={()=>onStore?.(location.id)}><strong>{location.name}</strong><span className="quiet">{tr("Overview")}</span></button>)}</div></section>
       <form className="panel stack" onSubmit={e=>submit(e,async data=>{
         const name=value(data,'name');
         if(!name)throw Error('Enter the store name.');
@@ -139,18 +197,17 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
         return 'Store added.';
       })}><h2>{tr("Add store")}</h2><label>{tr("Store name")}<input name="name" maxLength={100} required/></label><button className="primary" disabled={!online||task.busy}>{tr("Add store")}</button></form>
       <form className="panel stack" onSubmit={e=>submit(e,addCashier)}><h2>{tr("Add cashier")}</h2>{locationField()}
-        <label>{tr("Register ID")}<input name="register" maxLength={32} pattern="[A-Za-z0-9_-]+" required/></label>
+        <label>{tr("Cashier name")}<input name="name" maxLength={100} required/></label>
+        <label>{tr("Register ID")}<input name="register" maxLength={32} pattern="[A-Za-z0-9_\-]+" required/></label>
         <label>{tr("Email")}<input name="email" type="email" autoComplete="off" required/></label>
         <label>{tr("Initial password")}<input name="password" type="password" autoComplete="new-password" minLength={12} required/></label>
         <button className="primary" disabled={!online||task.busy}>{tr("Add cashier")}</button>
       </form>
-      <section className="panel stack"><h2>{tr("Cashier access")}</h2>{staff.length===0&&<p className="quiet">{tr("No cashiers yet.")}</p>}
-        {staff.map(m=><div key={m.id} className="row between wrap"><div><strong>{m.email??m.id}</strong><br/><small>{locations.find(s=>s.id===(m.store??'main'))?.name} · {m.active?tr("Active"):tr("Disabled")}</small></div>
-          <button disabled={!online||task.busy} onClick={()=>void task.run(async()=>{
-            await setDoc(storeDoc(db,bid,'members',m.id),{role:'cashier',active:!m.active,store:m.store??'main',register:m.register,email:m.email??''});
-            setNotice(m.active?'Cashier access disabled.':'Cashier access restored.');
-          })}>{m.active?tr("Disable access"):tr("Restore access")}</button>
-        </div>)}</section>
+      <section className="panel stack"><h2>{tr("Cashier access")}</h2>{staff?.length===0&&<p className="quiet">{tr("No cashiers yet.")}</p>}
+        {staff?.map(m=><button key={m.id} className="list-button" onClick={()=>onStaff?.(m.id)}>
+          <span><strong>{m.name||m.email||m.id}</strong><br/><small>{locations.find(s=>s.id===(m.store??'main'))?.name}</small></span>
+          <small>{tr(m.active?"Active":"Disabled")}</small>
+        </button>)}</section>
 
     </>}
     </div></div>;

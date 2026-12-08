@@ -170,6 +170,22 @@ Store added.|Magasin ajouté.
 Enter the store name.|Saisissez le nom du magasin.
 Add cashier|Ajouter un caissier
 Cashier access|Accès des caissiers
+Cashier details|Détails du caissier
+Cashier name|Nom du caissier
+Save cashier|Enregistrer le caissier
+Cashier unavailable.|Caissier indisponible.
+Loading cashier…|Chargement du caissier…
+Enter the cashier name.|Saisissez le nom du caissier.
+Cashier details updated.|Détails du caissier mis à jour.
+Cashier sign-in|Identifiants du caissier
+New email|Nouvelle adresse e-mail
+New password|Nouveau mot de passe
+Update sign-in|Mettre à jour les identifiants
+Enter a new email or password.|Saisissez une nouvelle adresse e-mail ou un nouveau mot de passe.
+Cashier sign-in details updated.|Identifiants du caissier mis à jour.
+Store sales|Ventes du magasin
+Top sales day|Meilleur jour de vente
+Top sales hour|Meilleure heure de vente
 No cashiers yet.|Aucun caissier pour le moment.
 Register ID|Identifiant de la caisse
 Initial password|Mot de passe initial

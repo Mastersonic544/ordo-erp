@@ -59,7 +59,13 @@ private val Warning=Color(0xff875400)
 private val Canvas=Color(0xfff6f8f7)
 private val Danger=Color(0xffb42318)
 private val Shape=RoundedCornerShape(7.dp)
-private val Nav=listOf("Home","Stock","Stores","More")
+private val Nav=listOf(
+    Triple("home","Overview",R.drawable.ic_home),
+    Triple("sales","Sales",R.drawable.ic_sales),
+    Triple("stock","Stock",R.drawable.ic_stock),
+    Triple("stores","Stores",R.drawable.ic_stores),
+    Triple("more","Settings",R.drawable.ic_more)
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -235,6 +241,8 @@ private data class Event(val id:String,val title:String,val sub:String,val group
 private fun Owner(store:Store,business:Business,email:String,setFrench:(Boolean)->Unit,logout:()->Unit) {
     val french=LocalFrench.current
     var route by rememberSaveable { mutableStateOf("home") }
+    var receiptBack by rememberSaveable { mutableStateOf("home") }
+    var stockLocation by rememberSaveable { mutableStateOf("main") }
     var search by rememberSaveable { mutableStateOf("") }
     var tab by rememberSaveable { mutableStateOf("All") }
     var muted by remember { mutableStateOf(false) }
@@ -262,21 +270,32 @@ private fun Owner(store:Store,business:Business,email:String,setFrench:(Boolean)
     fun list(group:String)=records[group].orEmpty()
     fun find(group:String,id:String)=list(group).firstOrNull{it.id==id}
     fun paid(s:DocumentSnapshot)=s.text("method")=="cash"||find("payments",s.id)!=null
+    val screen=route.substringBefore('/')
+    val id=route.substringAfter('/',"")
+    val stores=listOf("main" to business.store)+list("stores").map { it.id to it.text("name") }
+    val dashboardStore=id.takeIf { screen=="stores" && stores.any { location->location.first==it } }
+    val watchedStock=dashboardStore?:stockLocation
+    var branchStock by remember(watchedStock) { mutableStateOf<List<DocumentSnapshot>>(emptyList()) }
+    DisposableEffect(store,watchedStock){
+        val branch=if(watchedStock=="main")null else store.ref("stores",watchedStock).collection("stocks")
+            .addSnapshotListener { snapshot, _ -> if(snapshot!=null)branchStock=snapshot.documents }
+        onDispose{branch?.remove()}
+    }
+    val scopedStock=if(watchedStock=="main")list("stocks") else branchStock
     val online=groups.all{synced[it]==true}&&error.isEmpty()
     val stock=list("products").filter{it.flag("active")}
     val sales=list("sales")
-    val low=stock.filter{p->find("stocks",p.id)?.let{it.num("quantity")<=it.num("threshold")}==true}
     var reportDate by rememberSaveable { mutableStateOf<String?>(null) }
     var monthly by rememberSaveable { mutableStateOf(false) }
     val today = business.day(now)
     val selectedDate = reportDate?.let { java.time.LocalDate.parse(it) } ?: today
     val period = if(monthly) selectedDate.withDayOfMonth(1) else selectedDate
-    var totals by remember(store,period,monthly) { mutableStateOf<DailySummary?>(null) }
+    var totals by remember(store,period,monthly,dashboardStore) { mutableStateOf<DailySummary?>(null) }
     val context = LocalContext.current
     val notificationAccess = OwnerNotificationPermission(store, business)
-    LaunchedEffect(store,period,monthly,sales,list("payments"),list("stockCounts"),online) {
-        if (online) {
-            try { totals=store.dailySummary(period,business.zone,monthly) }
+    LaunchedEffect(store,period,monthly,dashboardStore,screen,sales,list("payments"),list("stockCounts"),online) {
+        if (online&&(screen=="home"||dashboardStore!=null)) {
+            try { totals=store.dailySummary(period,business.zone,monthly,dashboardStore) }
             catch (error: CancellationException) { throw error }
             catch (_: Exception) { totals=null }
         }
@@ -295,9 +314,7 @@ private fun Owner(store:Store,business:Business,email:String,setFrench:(Boolean)
     }.sortedByDescending{it.stamp}
     StockNotifications(events.filter { it.group=="Stock" }, online)
     val unread=events.count{it.id !in seen}
-    val screen=route.substringBefore('/')
-    val id=route.substringAfter('/',"")
-    val back={route=if(screen=="sale"||route=="inbox")"home" else screen}
+    val back={route=when { screen=="sale"->receiptBack; route=="inbox"->"home"; else->screen }}
     BackHandler(id.isNotEmpty()||route=="inbox",onBack=back)
     Scaffold(containerColor=Color.White,topBar={
         Column(Modifier.statusBarsPadding().fillMaxWidth()){
@@ -317,14 +334,14 @@ private fun Owner(store:Store,business:Business,email:String,setFrench:(Boolean)
         Column(Modifier.navigationBarsPadding()){
             HorizontalDivider(color=Line)
             Row(Modifier.fillMaxWidth().padding(horizontal=4.dp,vertical=3.dp)){
-                Nav.zip(listOf(R.drawable.ic_home,R.drawable.ic_stock,R.drawable.ic_more,R.drawable.ic_more)).forEach { (label,icon) ->
-                    val target=label.lowercase()
-                    TextButton(onClick={route=target},modifier=Modifier.weight(1f).heightIn(min=52.dp),
-                        colors=ButtonDefaults.textButtonColors(contentColor=if(screen==target)Action else Ink),
+                Nav.forEach { (target,label,icon) ->
+                    val selected=screen==target||(screen=="sale"&&receiptBack=="sales")
+                    TextButton(onClick={if(target=="stock")stockLocation="main";route=target},modifier=Modifier.weight(1f).heightIn(min=56.dp),
+                        colors=ButtonDefaults.textButtonColors(contentColor=if(selected)Action else Ink),
                         shape=Shape,contentPadding=PaddingValues(horizontal=3.dp)) {
                         Column(horizontalAlignment=Alignment.CenterHorizontally) {
                             Icon(painterResource(icon),null,Modifier.size(20.dp))
-                            Text(localize(label),fontSize=12.sp,fontWeight=if(screen==target)FontWeight.Bold else FontWeight.Medium)
+                            Text(localize(label),fontSize=11.sp,fontWeight=if(selected)FontWeight.Bold else FontWeight.Medium,maxLines=1)
                         }
                     }
                 }
@@ -337,15 +354,22 @@ private fun Owner(store:Store,business:Business,email:String,setFrench:(Boolean)
             if(!online)item{Quiet(if(records.isEmpty())"Connecting to workspace…" else "Showing last available data. Changes require a connection.")}
             if(id.isNotEmpty())item{Plain("Back",action=back)}
             when {
-                route=="home" -> {
+                route=="home"||dashboardStore!=null -> {
+                    val dashboardInventory=if(dashboardStore==null)list("stocks") else scopedStock
+                    val dashboardLow=stock.filter{p->dashboardInventory.find{it.id==p.id}?.let{it.num("quantity")<=it.num("threshold")}==true}
+                    val dashboardSales=sales.filter { dashboardStore==null||it.text("store").ifEmpty{"main"}==dashboardStore }
                     item{
-                        OwnerDashboard(totals,business,listOf("main" to business.store)+list("stores").map { it.id to it.text("name") },
-                            today,selectedDate,monthly,{date->reportDate=date?.toString()},{monthly=it})
+                        OwnerDashboard(totals,business,stores,today,selectedDate,monthly,
+                            {date->reportDate=date?.toString()},{monthly=it},dashboardStore)
                     }
-                    item{Section("Low stock");if(low.isEmpty())Quiet("No products to show.")}
-                    items(low.take(3),key={"p"+it.id}){p->StockRow(p,find("stocks",p.id)){route="stock/"+p.id}}
-                    item{Section("Recent sales");if(sales.isEmpty())Quiet("No sales to show.")}
-                    items(sales.take(5),key={"s"+it.id}){s->ItemRow(s.text("name"),short(s.id)+" · "+if(paid(s))"Paid" else "Unpaid",business.money(s.num("total"))){route="sale/"+s.id}}
+                    item{Section(if(dashboardStore==null)"Main store low stock" else "Low stock");if(dashboardLow.isEmpty())Quiet("No products to show.")}
+                    items(dashboardLow.take(3),key={"p"+it.id}){p->StockRow(p,dashboardInventory.find{it.id==p.id}){stockLocation=dashboardStore?:"main";route="stock/"+p.id}}
+                    item{Section("Recent sales");if(dashboardSales.isEmpty())Quiet("No sales to show.")}
+                    items(dashboardSales.take(5),key={"s"+it.id}){s->ItemRow(s.text("name"),short(s.id)+" · "+if(paid(s))"Paid" else "Unpaid",business.money(s.num("total"))){receiptBack=route;route="sale/"+s.id}}
+                }
+                route=="sales" -> {
+                    item{Heading("Sales");if(sales.isEmpty())Quiet("No sales to show.")}
+                    items(sales,key={it.id}){s->ItemRow(s.text("name"),business.time(s.millis()),business.money(s.num("total"))){receiptBack="sales";route="sale/"+s.id}}
                 }
                 route=="stock" -> {
                     item{Heading("Stock")}
@@ -353,11 +377,11 @@ private fun Owner(store:Store,business:Business,email:String,setFrench:(Boolean)
                     item{OutlinedTextField(search,{search=it},Modifier.fillMaxWidth(),label={Text(localize("Search by name or barcode"))},singleLine=true)}
                     val found=stock.filter{p->listOf("name","sku","barcode").any{p.text(it).contains(search.trim(),true)}}
                     if(found.isEmpty())item{Quiet("No products to show.")}
-                    items(found,key={it.id}){p->StockRow(p,find("stocks",p.id)){route="stock/"+p.id}}
+                    items(found,key={it.id}){p->StockRow(p,scopedStock.find{it.id==p.id}){route="stock/"+p.id}}
                 }
                 screen=="stock"&&id.isNotEmpty() -> {
-                    val p=find("products",id);val s=find("stocks",id)
-                    item{if(p!=null&&s!=null)StockDetail(p,s,store,business,online,list("stockCounts").filter{it.text("product")==id && it.text("store") in listOf("", "main")}) else Quiet("Item unavailable.")}
+                    val p=find("products",id);val s=scopedStock.find{it.id==id}
+                    item{if(p!=null&&s!=null)StockDetail(p,s,store,business,online,list("stockCounts").filter{it.text("product")==id && it.text("store").ifEmpty{"main"}==stockLocation},stockLocation) else Quiet("Item unavailable.")}
                 }
                 route=="inbox" -> {
                     item{Heading("Inbox");Quiet("Updates while ORDO is open.")}
@@ -369,7 +393,7 @@ private fun Owner(store:Store,business:Business,email:String,setFrench:(Boolean)
                     val feed=events.filter{tab=="All"||tab==it.group}
                     if(feed.isEmpty())item{Quiet("No activity in this view.")}
                     items(feed,key={it.id}){e->
-                        ItemRow(e.title,e.sub,business.time(e.stamp),if(e.id in seen)"" else "Unread"){seen=seen+e.id;route=e.target}
+                        ItemRow(e.title,e.sub,business.time(e.stamp),if(e.id in seen)"" else "Unread"){seen=seen+e.id;receiptBack="inbox";if(e.target.startsWith("stock"))stockLocation="main";route=e.target}
                     }
                 }
                 screen=="sale" -> item{
@@ -383,7 +407,7 @@ private fun Owner(store:Store,business:Business,email:String,setFrench:(Boolean)
                     }
                 }
                 route=="stores" -> item {
-                    StoreSettings(store, business.store, list("stores"), online)
+                    StoreSettings(store, stores, online){route="stores/"+it}
                 }
                 route=="more" -> item{
                     Column(verticalArrangement=Arrangement.spacedBy(9.dp)){
@@ -408,15 +432,14 @@ private fun Owner(store:Store,business:Business,email:String,setFrench:(Boolean)
 }
 
 @Composable
-private fun StoreSettings(store: Store, mainStore: String, stores: List<DocumentSnapshot>, online: Boolean) {
+private fun StoreSettings(store: Store, stores: List<Pair<String,String>>, online: Boolean, openStore:(String)->Unit) {
     val scope = rememberCoroutineScope()
     val task = remember { Task() }
     var name by rememberSaveable { mutableStateOf("") }
     var notice by remember { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Heading("Stores")
-        Quiet(mainStore)
-        stores.sortedBy { it.text("name") }.forEach { Quiet(it.text("name")) }
+        stores.forEach { (id,label) -> ItemRow(label,"",localize("Overview")){openStore(id)} }
         Section("Add store")
         OutlinedTextField(name, { if (it.length <= 100) name = it }, Modifier.fillMaxWidth(),
             label = { Text(localize("Store name")) }, singleLine = true)
@@ -467,7 +490,7 @@ private fun Fields(fields:List<Pair<String,String>>) {
 }
 
 @Composable
-private fun StockDetail(product:DocumentSnapshot,stock:DocumentSnapshot,store:Store,b:Business,online:Boolean,recent:List<DocumentSnapshot>) {
+private fun StockDetail(product:DocumentSnapshot,stock:DocumentSnapshot,store:Store,b:Business,online:Boolean,recent:List<DocumentSnapshot>,stockLocation:String) {
     val scope=rememberCoroutineScope()
     var base by remember { mutableStateOf<DocumentSnapshot?>(null) }
     var count by remember { mutableStateOf("") }
@@ -506,7 +529,7 @@ private fun StockDetail(product:DocumentSnapshot,stock:DocumentSnapshot,store:St
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 Plain("Cancel",!task.busy){base=null}
                 Button(onClick={
-                    if(!review)review=true else scope.launch{task.run{store.count(original,requireNotNull(n),reason,id,unitCost.getOrThrow());base=null;notice="Count posted."}}
+                    if(!review)review=true else scope.launch{task.run{store.count(original,requireNotNull(n),reason,id,unitCost.getOrThrow(),stockLocation);base=null;notice="Count posted."}}
                 },enabled=online&&!task.busy&&n!=null&&n in 0..1_000_000&&(n!=original.num("quantity")||costInput.isNotBlank())&&unitCost.isSuccess&&reason.trim().length>=3&&original.num("version")==stock.num("version"),
                     shape=Shape,modifier=Modifier.weight(1f).heightIn(min=48.dp)){Text(if(review)"Post adjustment" else "Review")}
             }

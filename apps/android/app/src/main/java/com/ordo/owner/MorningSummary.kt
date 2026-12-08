@@ -31,9 +31,9 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Date
 
-internal data class DailySummary(val gross: Long, val collected: Long, val sales: Int, val lowStock: Int, val profit: Long?, val missingCostReceipts: Int, val salesByStore: Map<String, Long>, val purchases: List<Int>)
+internal data class DailySummary(val gross: Long, val collected: Long, val sales: Int, val lowStock: Int, val profit: Long?, val missingCostReceipts: Int, val salesByStore: Map<String, Long>, val salesByPeriod: List<Map<String, Long>>)
 
-internal suspend fun Store.dailySummary(day: LocalDate, zone: ZoneId, monthly: Boolean = false): DailySummary = coroutineScope {
+internal suspend fun Store.dailySummary(day: LocalDate, zone: ZoneId, monthly: Boolean = false, storeId: String? = null): DailySummary = coroutineScope {
     val first = if(monthly) day.withDayOfMonth(1) else day
     val next = if(monthly) first.plusMonths(1) else first.plusDays(1)
     val start = Timestamp(Date.from(first.atStartOfDay(zone).toInstant()))
@@ -43,7 +43,15 @@ internal suspend fun Store.dailySummary(day: LocalDate, zone: ZoneId, monthly: B
     val sales = async { records("sales") }
     val payments = async { records("payments") }
     val counts = async { records("stockCounts") }
-    val receipts = sales.await()
+    val allReceipts = sales.await()
+    val receipts = if(storeId==null) allReceipts else allReceipts.filter { it.text("store").ifEmpty{"main"} == storeId }
+    val receiptStores = allReceipts.associate { it.id to it.text("store").ifEmpty{"main"} }
+    val cashCollected = payments.await().map { payment -> async {
+        if(storeId==null) payment.num("amount") else {
+            val saleStore=receiptStores[payment.id] ?: ref("sales",payment.id).get(Source.SERVER).await().text("store").ifEmpty{"main"}
+            if(saleStore==storeId) payment.num("amount") else 0L
+        }
+    }}.sumOf { it.await() }
     val costed=receipts.map { it.saleItems() }.filter { lines->lines.all { it["costRef"] is String } }
     val missingCostReceipts=receipts.size-costed.size
     val lines=costed.flatten()
@@ -57,13 +65,15 @@ internal suspend fun Store.dailySummary(day: LocalDate, zone: ZoneId, monthly: B
             (unitPrice-costs.getValue(line["costRef"] as String)!!)*(line["quantity"] as Number).toLong()-vatAmount
         }
     }
-    DailySummary(receipts.sumOf { it.num("total") }, payments.await().sumOf { it.num("amount") }, receipts.size,
-        receipts.sumOf { sale -> sale.saleItems().count { it["low"] == true } } + counts.await().count { it.flag("low") },profit,missingCostReceipts,
+    DailySummary(receipts.sumOf { it.num("total") }, cashCollected, receipts.size,
+        receipts.sumOf { sale -> sale.saleItems().count { it["low"] == true } } + counts.await().count { it.flag("low") && (storeId==null||it.text("store").ifEmpty{"main"}==storeId) },profit,missingCostReceipts,
         receipts.groupingBy { it.text("store").ifEmpty{"main"} }.fold(0L) { sum, receipt -> sum+receipt.num("total") },
-        receipts.fold(MutableList(if(monthly) first.lengthOfMonth() else 24){0}) { counts, receipt ->
+        receipts.fold(List(if(monthly) first.lengthOfMonth() else 24){mutableMapOf<String,Long>()}) { bins, receipt ->
             val stamp=Instant.ofEpochMilli(receipt.millis()).atZone(zone)
-            counts[if(monthly) stamp.dayOfMonth-1 else stamp.hour]++
-            counts
+            val bin=bins[if(monthly) stamp.dayOfMonth-1 else stamp.hour]
+            val location=receipt.text("store").ifEmpty{"main"}
+            bin[location]=(bin[location]?:0L)+receipt.num("total")
+            bins
         })
 }
 
