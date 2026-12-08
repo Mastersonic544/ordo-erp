@@ -22,6 +22,7 @@ dependencies {
     implementation("androidx.compose.material3:material3:1.4.0")
     implementation("com.google.firebase:firebase-auth:24.2.0")
     implementation("com.google.firebase:firebase-firestore:26.6.0")
+    implementation("com.google.firebase:firebase-messaging:25.1.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
     implementation("androidx.camera:camera-camera2:1.4.1")
     implementation("androidx.camera:camera-lifecycle:1.4.1")

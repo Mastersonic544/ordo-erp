@@ -3,7 +3,7 @@ import { useEffect,useRef,useState,useSyncExternalStore } from 'react';
 import { collection,getDocFromServer,onSnapshot,query,runTransaction,where,Timestamp } from 'firebase/firestore';
 import { signOut } from 'firebase/auth';
 import { collectCash,countStock,money,paidAmount,parseUnitCost,reportProfit,saleLines,storeDoc,type Product,type Stock,type Sale,type Payment } from '../../../packages/contracts/model';
-import { auth,db,Icon,Logo,Connectivity,SignIn,SessionWait,time,refLabel,useAuth,useFeed,useSession,useTask,type Session } from '../../../packages/contracts/ui';
+import { auth,db,Icon,Logo,Connectivity,SignIn,SessionWait,time,refLabel,rememberedBusiness,useAuth,useFeed,useSession,useTask,type Session } from '../../../packages/contracts/ui';
 import '../../../packages/design-tokens/base.css';
 import './mobile.css';
 import { Manage } from './Manage';
@@ -11,7 +11,9 @@ import { Dashboard } from './Dashboard';
 import { Accounting } from './Accounting';
 import { BusinessSettings } from './BusinessSettings';
 import { Customers } from './Customers';
-import { Receipt,Register } from '../../desktop/src/Register';
+import { History } from './History';
+import {activity,importantEvent} from '../../../packages/contracts/activity';
+import { printReceipt,Receipt,Register } from '../../desktop/src/Register';
 import { Quotes } from '../../desktop/src/Quotes';
 const navs=[['home','Overview'],['sales','Sales'],['stock','Stock'],['stores','Stores'],['more','Settings']];
 const currentRoute=()=>{const route=location.hash.slice(2);return !route?'home':route==='checkout'?'sales':route==='manage'?'stores':route;};
@@ -21,7 +23,7 @@ export function Workspace(){
   const locale=useSyncExternalStore(subscribeLanguage,language);
   useEffect(()=>{document.documentElement.lang=locale;},[locale]);
   const user=useAuth();
-  const [bid,setBid]=useState('atlas');
+  const [bid,setBid]=useState(rememberedBusiness);
   const {session,error}=useSession(user,bid,false);
   if(user===undefined)return <SessionWait error=""/>;
   if(!user)return <SignIn kind={tr("Gift shop workspace")} onTenant={setBid}/>;
@@ -31,7 +33,7 @@ export function Workspace(){
 }
 function Owner({session}:{session:Session}){
   const {business:b,bid,user}=session;
-  const navigation=[...navs.slice(0,3),['customers','Customers'],['quotes','Quotes'],...navs.slice(3)];
+  const navigation=[...navs.slice(0,3),...(b.advanced?[['customers','Customers'],['quotes','Quotes']]:[]),['history','History'],...navs.slice(3)];
   const {feed,online,loading,error}=useFeed(session);
   const [route,setRoute]=useState(currentRoute);
   const [receiptBack,setReceiptBack]=useState('home');
@@ -205,13 +207,16 @@ function Owner({session}:{session:Session}){
       onStore={store=>go('stores/'+store)} onStaff={cashier=>go('staff/'+cashier)} online={online}/>}
     {route==='accounting'&&<Accounting business={b} sales={daily} date={selectedDate} today={today}
       monthly={monthly} onDate={setReportDate} onMonthly={setMonthly}/>}
-    {route==='customers'&&<Customers session={session} stores={locations} online={online} onReceipt={sale=>{setReceiptBack('customers');go('sale/'+sale);}}/>}
-    {route==='quotes'&&<Quotes session={session}/>}
+    {route==='customers'&&(b.advanced?<Customers session={session} stores={locations} online={online} onReceipt={sale=>{setReceiptBack('customers');go('sale/'+sale);}}/>:
+      <p className="empty">{tr("Enable Advanced mode to view customers.")}</p>)}
+    {route==='quotes'&&b.advanced&&<Quotes session={session}/>}
+    {route==='history'&&<History session={session} stores={locations} products={feed.products}
+      openReceipt={sale=>{setReceiptBack('history');go('sale/'+sale);}}/>}
     {screen==='sale'&&id&&receipt&&<div className="panel overview-card stack">
       <Receipt sale={receipt} amountPaid={received(receipt)} session={session} storeName={storeName(receipt.store)}/>
       {receiptTask.message&&<p className="error" role="alert">{tr(receiptTask.message)}</p>}
       <div className="row wrap">
-        <button onClick={()=>window.print()}>{tr("Print receipt")}</button>
+        <button onClick={printReceipt}>{tr("Print receipt")}</button>
         {received(receipt)<receipt.total&&<button className="primary" disabled={!online||receiptTask.busy} onClick={()=>{
           if(window.confirm(tr("Record cash payment")+' '+money(receipt.total-received(receipt),b)+'?'))
             void receiptTask.run(()=>collectCash(db,bid,receipt,user.uid));
@@ -227,9 +232,11 @@ function Owner({session}:{session:Session}){
         <option value="en">English</option><option value="fr">Français</option>
       </select></label><BusinessSettings session={session} online={online}/><section className="section"><h2>{tr("Business")}</h2><dl className="detail"><dt>{tr("Store")}</dt><dd>{b.storeName}</dd><dt>{tr("Currency")}</dt><dd>{b.currency}</dd><dt>{tr("Timezone")}</dt><dd>{b.timezone}</dd><dt>{tr("Role")}</dt><dd>{tr("Owner")}</dd><dt>{tr("Account")}</dt><dd>{user.email}</dd></dl></section>
       <section className="section"><h2>{tr("Notifications")}</h2><button aria-pressed={mute} onClick={()=>setMute(!mute)}>{mute?tr("Show sales in inbox"):tr("Mute sales in inbox")}</button><p className="quiet">{tr("Stock alerts remain visible.")}</p></section>
-      <button onClick={()=>go('accounting')}>{tr("Sales accounting")}</button><StockAlertSettings/><button onClick={()=>{go('home');void signOut(auth);}}>{tr("Sign out")}</button></div>}
+      <button onClick={()=>go('accounting')}>{tr("Sales accounting")}</button><StockAlertSettings session={session}/><AndroidAlerts session={session}/><button onClick={()=>{
+        go('home');void Promise.allSettled([removeBackgroundAlerts(session),removeAndroidAlerts(session)]).finally(()=>signOut(auth));
+      }}>{tr("Sign out")}</button></div>}
     {id&&!item&&!receipt&&!selectedStore&&screen!=='staff'&&route!=='stock/new'&&<p className="empty">{loading?'Loading details…':'This record is outside the current activity window or unavailable.'}</p>}
-  </main><nav aria-label={tr("Workspace")} className="advanced-navigation">{navigation.map(([key,label])=><button key={key} aria-current={(typeFor(route)===key||(key==='stock'&&screen==='edit')||(key==='more'&&screen==='accounting')||(key==='stores'&&screen==='staff'))?'page':undefined} onClick={()=>go(key)}><Icon name={key==='quotes'?'quote':key}/>{tr(label)}</button>)}</nav></div>;
+  </main><nav aria-label={tr("Workspace")} className={'advanced-navigation'+(b.advanced?' with-customers':'')}>{navigation.map(([key,label])=><button key={key} aria-current={(typeFor(route)===key||(key==='stock'&&screen==='edit')||(key==='more'&&screen==='accounting')||(key==='stores'&&screen==='staff'))?'page':undefined} onClick={()=>go(key)}><Icon name={key==='quotes'?'quote':key}/>{tr(label)}</button>)}</nav></div>;
 }
 function StockItem({item,stock,store,session,online,recent}:{item:Product;stock?:Stock;store:string;session:Session;online:boolean;recent:ReturnType<typeof useFeed>['feed']['stockCounts']}){
   const [base,setBase]=useState<Stock>(),[quantity,setQuantity]=useState(''),[threshold,setThreshold]=useState(''),[reason,setReason]=useState(''),[notice,setNotice]=useState('');
@@ -254,6 +261,9 @@ function StockItem({item,stock,store,session,online,recent}:{item:Product;stock?
       const latest=(await transaction.get(product)).data();
       if(latest?.version!==item.version)throw Error('The item changed. Try again.');
       transaction.update(product,{active:!item.active,version:item.version+1});
+      const event=activity(db,session.bid,session.user.uid,item.active?'Item archived':'Item restored',item.name,store);
+      transaction.set(...event);
+      if(item.active)transaction.set(...importantEvent(db,session.bid,session.user.uid,'activity',event[0].id));
     });
     setNotice(item.active?'Item archived.':'Item restored.');
   }
@@ -286,13 +296,87 @@ function StockItem({item,stock,store,session,online,recent}:{item:Product;stock?
 function phoneAlerts(){
   return matchMedia('(max-width: 599px) and (pointer: coarse)').matches && 'Notification' in window && 'serviceWorker' in navigator;
 }
-function StockAlertSettings({askOnly=false}:{askOnly?:boolean}){
+const androidBridge=()=>(window as Window&{OrdoPhone?:{requestPush?:()=>void}}).OrdoPhone;
+const androidPushKey=(session:Session)=>'ordo:native-push:'+session.user.uid;
+async function removeAndroidAlerts(session:Session){
+  const key=androidPushKey(session);
+  const token=localStorage.getItem(key);
+  if(!token)return;
+  const result=await fetch('/api/push-subscription',{method:'DELETE',signal:AbortSignal.timeout(6000),
+    headers:{Authorization:'Bearer '+await session.user.getIdToken(),'Content-Type':'application/json'},body:JSON.stringify({nativeToken:token})});
+  if(!result.ok)throw Error('Phone alerts could not be removed.');
+  localStorage.removeItem(key);
+}
+function AndroidAlerts({session}:{session:Session}){
+  const bridge=androidBridge();
+  const [subscribed,setSubscribed]=useState(()=>!!localStorage.getItem(androidPushKey(session)));
+  const [waiting,setWaiting]=useState(false);
+  const task=useTask();
+  useEffect(()=>{
+    if(!waiting)return;
+    const receive=(event:Event)=>{
+      setWaiting(false);
+      const token=(event as CustomEvent<string>).detail;
+      void task.run(async()=>{
+        if(!token)throw Error('Allow ORDO notifications and try again.');
+        const result=await fetch('/api/push-subscription',{method:'POST',
+          headers:{Authorization:'Bearer '+await session.user.getIdToken(),'Content-Type':'application/json'},body:JSON.stringify({nativeToken:token})});
+        if(!result.ok)throw Error('Phone alerts could not be enabled.');
+        localStorage.setItem(androidPushKey(session),token);setSubscribed(true);
+      });
+    };
+    window.addEventListener('ordo:push-token',receive,{once:true});
+    bridge?.requestPush?.();
+    const timeout=window.setTimeout(()=>setWaiting(false),60000);
+    return ()=>{window.removeEventListener('ordo:push-token',receive);clearTimeout(timeout);};
+  },[waiting]);
+  if(!bridge?.requestPush)return null;
+  return <section className="section stack"><h2>{tr("Phone notifications")}</h2>
+    <button disabled={waiting||task.busy} onClick={()=>subscribed?void task.run(async()=>{await removeAndroidAlerts(session);setSubscribed(false);}):setWaiting(true)}>
+      {tr(subscribed?"Turn off background alerts":"Enable background alerts")}
+    </button>{task.message&&<p role="alert" className="error">{tr(task.message)}</p>}
+  </section>;
+}
+async function removeBackgroundAlerts(session:Session){
+  if(!('serviceWorker' in navigator)||!('PushManager' in window))return;
+  const registration=await navigator.serviceWorker.getRegistration().catch(()=>undefined);
+  const subscription=await registration?.pushManager.getSubscription().catch(()=>null);
+  if(!subscription)return;
+  await subscription.unsubscribe().catch(()=>false);
+  const authorization='Bearer '+await session.user.getIdToken();
+  void fetch('/api/push-subscription',{method:'DELETE',headers:{Authorization:authorization,'Content-Type':'application/json'},
+    body:JSON.stringify({endpoint:subscription.endpoint})}).catch(()=>{});
+}
+function StockAlertSettings({askOnly=false,session}:{askOnly?:boolean;session?:Session}){
   const [permission,setPermission]=useState(typeof Notification==='undefined'?'default':Notification.permission);
+  const [subscribed,setSubscribed]=useState(false);
+  const task=useTask();
+  const supportsBackground=!!session&&'PushManager' in window&&location.protocol==='https:'&&location.hostname.endsWith('.workers.dev');
+  useEffect(()=>{
+    if(!supportsBackground)return;
+    void navigator.serviceWorker.getRegistration().then(registration=>registration?.pushManager.getSubscription()).then(value=>setSubscribed(!!value)).catch(()=>{});
+  },[supportsBackground]);
   if(!phoneAlerts()||(askOnly&&permission!=='default'))return null;
   return <section className="section stack"><h2>{tr("Phone stock alerts")}</h2>
     <p className="quiet">{tr("Show a system notification when a new low-stock event arrives while ORDO is open.")}</p>
     {permission==='granted'?<button onClick={()=>void navigator.serviceWorker.getRegistration().then(registration=>registration?.showNotification('ORDO test notification',{body:'Example stock alert. This test did not change inventory.',tag:'ordo-test'}))}>{tr("Send test notification")}</button>:permission==='denied'?<p>{tr("Allow notifications in your device settings.")}</p>:
       <button onClick={()=>void Notification.requestPermission().then(setPermission)}>{tr("Enable stock notifications")}</button>}
+    {supportsBackground&&session&&<button disabled={task.busy} onClick={()=>void task.run(async()=>{
+      if(subscribed){await removeBackgroundAlerts(session);setSubscribed(false);return;}
+      const allowed=await Notification.requestPermission();setPermission(allowed);
+      if(allowed!=='granted')return;
+      const registration=await navigator.serviceWorker.ready;
+      const keyReply=await fetch('/api/push-key');
+      if(!keyReply.ok)throw Error('Background alerts are unavailable.');
+      const {key}=await keyReply.json();
+      const bytes=Uint8Array.from(atob(key.replaceAll('-','+').replaceAll('_','/')+'='.repeat((4-key.length%4)%4)),char=>char.charCodeAt(0));
+      const subscription=await registration.pushManager.getSubscription()??await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes});
+      const result=await fetch('/api/push-subscription',{method:'POST',headers:{Authorization:'Bearer '+await session.user.getIdToken(),'Content-Type':'application/json'},
+        body:JSON.stringify({endpoint:subscription.endpoint})});
+      if(!result.ok){await subscription.unsubscribe();throw Error('Background alerts could not be enabled.');}
+      setSubscribed(true);
+    })}>{tr(subscribed?"Turn off background alerts":"Enable background alerts")}</button>}
+    {task.message&&<p className="error" role="alert">{tr(task.message)}</p>}
   </section>;
 }
 function useStockAlerts(events:{id:string;when:{toMillis:()=>number}}[],online:boolean,session:Session){
@@ -304,8 +388,9 @@ function useStockAlerts(events:{id:string;when:{toMillis:()=>number}}[],online:b
     if(!previous||!phoneAlerts()||Notification.permission!=='granted')return;
     const now=Date.now();
     const newEvents=events.filter(e=>!previous.has(e.id)&&now-e.when.toMillis()<60_000);
-    if(newEvents.length)void navigator.serviceWorker.getRegistration().then(registration=>
-      registration?.showNotification('Stock needs attention',{body:'Open ORDO to view the stock alert.',tag:'ordo-stock-'+session.bid,data:{url:'/#/inbox'}})
+    if(newEvents.length)void navigator.serviceWorker.getRegistration().then(async registration=>
+      ('PushManager' in window&&await registration?.pushManager.getSubscription())?undefined:
+        registration?.showNotification('Stock needs attention',{body:'Open ORDO to view the stock alert.',tag:'ordo-stock-'+session.bid,data:{url:'/#/inbox'}})
     ).catch(()=>{});
   },[events,online,session.bid]);
 }

@@ -25,7 +25,7 @@ import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
 
 @Composable
-internal fun Scanner(onFound: (String) -> Unit) {
+internal fun Scanner(startImmediately: Boolean = false, onFound: (String) -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
     var active by remember { mutableStateOf(false) }
@@ -33,6 +33,12 @@ internal fun Scanner(onFound: (String) -> Unit) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         active = it
         if (!it) error = "Camera permission denied. Enter the barcode manually."
+    }
+    LaunchedEffect(startImmediately) {
+        if (startImmediately) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) active = true
+            else permission.launch(Manifest.permission.CAMERA)
+        }
     }
     OutlinedButton(onClick = {
         error = ""

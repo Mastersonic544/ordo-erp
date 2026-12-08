@@ -1,14 +1,18 @@
 import { language } from './language.ts';
 import { splitVat } from './vat.ts';
+import {activity,importantEvent} from './activity.ts';
 import { initializeApp,type FirebaseApp } from 'firebase/app';
-import { connectAuthEmulator, getAuth, inMemoryPersistence, setPersistence } from 'firebase/auth';
+import { connectAuthEmulator, getAuth } from 'firebase/auth';
 import {
   connectFirestoreEmulator, doc, getDocFromServer, getFirestore, runTransaction, serverTimestamp, collection,
   query, where, limit, orderBy, type Firestore, type Timestamp,
 } from 'firebase/firestore';
 
 export type Business = {name:string; storeName:string; currency:string; exponent:number; timezone:string; receiptLogo?:string; receiptWidth?:'a4'|'58'|'80'; advanced?:boolean};
-export type Membership = {role:'owner'|'cashier'; active:boolean; register:string; store?:string};
+export const workerTasks=['sales','customers','quotes'] as const;
+export type WorkerTask=(typeof workerTasks)[number];
+export type Membership = {role:'owner'|'cashier'; active:boolean; register:string; store?:string; tasks?:WorkerTask[]};
+export const canDo=(membership:Membership,task:WorkerTask)=>membership.role==='owner'||(membership.tasks??workerTasks).includes(task);
 export type Product = {id:string; name:string; sku:string; barcode:string; category:string; unit:string; price:number; active:boolean; version:number; vatRateBps?:number};
 export type Stock = {id:string; costRef?:string; quantity:number; threshold:number; version:number};
 export type SaleLine = {product:string; costRef?:string; name:string; quantity:number; price:number; productVersion:number; low:boolean; vatRateBps?:number; vatAmount?:number};
@@ -44,7 +48,7 @@ export const app = () => {
   const auth=makeAuth(instance);
   const db=getFirestore(instance);
   if(usingEmulators)connectFirestoreEmulator(db,'127.0.0.1',18080);
-  return {auth, db, ready:setPersistence(auth,inMemoryPersistence)};
+  return {auth, db, ready:auth.authStateReady()};
 };
 export const storeDoc = (db:Firestore, bid:string, group:string, id:string) => doc(db, 'businesses', bid, group, id);
 export const items = (db:Firestore, bid:string, group:string, actor?:string) => {
@@ -185,6 +189,7 @@ export async function sellBasket(db:Firestore,bid:string,actor:string,register:s
     const data = {...firstLine,low:lines.some(l=>l.low),lines,total,actor,register,store,currency,method,received,customer:basket.customer??'',
       ...(basket.customerId?{customerId:basket.customerId,customerPhone:basket.customerPhone??''}:{}),createdAt:serverTimestamp()};
     t.set(ref,data);
+    if(data.low)t.set(...importantEvent(db,bid,actor,'sale',basket.id));
     entries.forEach(({stockRef,stock,left},index)=>t.update(stockRef,{quantity:left,version:stock.version+1,kind:'basket',ref:basket.id,line:index,updatedAt:serverTimestamp()}));
     if (method==='cash'||(method==='deposit'&&received>0)) t.set(storeDoc(db,bid,'payments',basket.id),
       {actor,amount:method==='cash'?total:received,method:'cash',approval:'',createdAt:serverTimestamp()});
@@ -255,13 +260,20 @@ export async function countStock(db:Firestore,bid:string,actor:string,stock:Stoc
     if ((await t.get(movement)).exists()) return;
     const before = (await t.get(ref)).data() as Stock|undefined;
     if ((before?.version??0)!==stock.version) throw Error('Stock changed. Reopen the item and try again.');
+    const product=!before?(await t.get(storeDoc(db,bid,'products',stock.id))).data():undefined;
     const cost=unitCost===undefined?{}:{costRef:id};
     if(unitCost!==undefined)t.set(storeDoc(db,bid,'stockCosts',id),{product:stock.id,store,unitCost});
-    if (!before) {t.set(ref,{quantity,threshold,version:1,...cost});return;}
+    if (!before) {
+      t.set(ref,{quantity,threshold,version:1,...cost});
+      t.set(...activity(db,bid,actor,'Opening stock',product?.name??stock.id,store,quantity));
+      return;
+    }
     if (quantity===before.quantity&&threshold===before.threshold&&unitCost===undefined) throw Error('Stock already matches those values.');
+    const low=before.quantity>before.threshold&&quantity<=threshold;
     t.set(movement,{actor,store,product:stock.id,quantity,prior:before.quantity,version:before.version,
       threshold,priorThreshold:before.threshold,reason:reason.trim(),createdAt:serverTimestamp(),
-      low:before.quantity>before.threshold&&quantity<=threshold});
+      low});
+    if(low)t.set(...importantEvent(db,bid,actor,'stock',id));
     t.update(ref,{quantity,threshold,...cost,version:before.version+1,kind:'count',ref:id,updatedAt:serverTimestamp()});
   });
 }

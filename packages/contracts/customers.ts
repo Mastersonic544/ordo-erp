@@ -1,4 +1,5 @@
 import {collection,doc,getDocFromServer,onSnapshot,query,runTransaction,where,type Firestore} from 'firebase/firestore';
+import {activity} from './activity.ts';
 
 export type Customer = {id:string;name:string;store:string};
 export type CustomerDetails = {phone:string;address:string;notes:string};
@@ -16,7 +17,7 @@ export async function readCustomerDetails(db:Firestore,bid:string,id:string):Pro
   return (await getDocFromServer(doc(db,'businesses',bid,'customerDetails',id))).data() as CustomerDetails??defaults;
 }
 
-export async function saveCustomer(db:Firestore,bid:string,store:string,name:string,details:CustomerDetails=defaults,existing?:Customer){
+export async function saveCustomer(db:Firestore,bid:string,store:string,name:string,details:CustomerDetails=defaults,existing?:Customer,actor?:string){
   const clean=cleanCustomerName(name);
   if(!clean||clean.length>120||clean.includes('/')||clean==='.'||clean==='..')throw Error('Enter a valid customer name.');
   if(details.phone.length>40||details.address.length>300||details.notes.length>500)throw Error('Check the customer details length.');
@@ -36,6 +37,7 @@ export async function saveCustomer(db:Firestore,bid:string,store:string,name:str
       }
       tx.set(entry,{name:clean,store});
       tx.set(info,details);
+      if(actor)tx.set(...activity(db,bid,actor,existing?'Customer edited':'Customer added',clean,store));
     });
   }catch(error){
     if(!existing&&error instanceof Error&&'code' in error&&error.code==='permission-denied')

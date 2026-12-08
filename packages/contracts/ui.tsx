@@ -7,12 +7,19 @@ import mark from '../../assets/brand/ordo-mark.png?inline';
 
 export const firebase = app();
 export const {auth,db} = firebase;
+const workspaceKey='ordo:workspace:'+auth.app.options.projectId;
+export function rememberedBusiness() {
+  try {
+    const id=localStorage.getItem(workspaceKey);
+    return id&&/^[a-z0-9_-]{1,80}$/.test(id)?id:'atlas';
+  } catch {return 'atlas';}
+}
 const paths:Record<string,string> = {
   customers:'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 3a4 4 0 1 0 0 8 4 4 0 1 0 0-8',
   quote:'M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6',
   stores:'M3 10h18 M5 10v10h14V10 M3 10l2-6h14l2 6 M10 20v-6h4v6',
   home:'M3 10l9-7 9 7v10H3z M9 20v-6h6v6', stock:'M3 7l9-4 9 4v10l-9 4-9-4z M3 7l9 4 9-4 M12 11v10',
-  approvals:'M5 3h14v18H5z M8 12l3 3 5-6', more:'M5 12h.01 M12 12h.01 M19 12h.01',
+  approvals:'M5 3h14v18H5z M8 12l3 3 5-6', more:'M10 3h4l1 3 2 1 3-.5 2 3-2 2v2l2 2-2 3-3-.5-2 1-1 3h-4l-1-3-2-1-3 .5-2-3 2-2v-2l-2-2 2-3 3 .5 2-1z M15 12a3 3 0 1 0-6 0 3 3 0 0 0 6 0',
   inbox:'M3 14l3-9h12l3 9v5H3z M3 14h5l2 3h4l2-3h5', sales:'M4 5h2l3 10h9l3-7H7 M9 20h.01 M18 20h.01',
   history:'M4 11a8 8 0 1 1 2 6 M4 4v7h7 M12 8v5l3 2', search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
   back:'M19 12H5 M12 5l-7 7 7 7', chevron:'M9 6l6 6-6 6', barcode:'M4 5v14 M7 5v14 M11 5v14 M14 5v14 M17 5v14 M20 5v14'
@@ -74,7 +81,10 @@ export function useSession(user:User|null|undefined,bid:string,ownerOnly:boolean
     const stopMember=onSnapshot(storeDoc(db,bid,'members',user.uid),s=>{
       const data=s.data() as Membership|undefined;
       if(!data?.active || (ownerOnly&&data.role!=='owner')) {setMember(undefined);setError('This account does not have access to this workspace.');}
-      else {setMember(data);setError('');}
+      else {
+        setMember(data);setError('');
+        try {localStorage.setItem(workspaceKey,bid);}catch{/* Storage may be unavailable in a private session. */}
+      }
     },fail);
     return stopMember;
   },[user,bid,ownerOnly]);

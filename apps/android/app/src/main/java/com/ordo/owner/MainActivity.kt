@@ -90,9 +90,9 @@ class MainActivity : ComponentActivity() {
 }
 
 internal fun appFirebase(context: Context): Pair<FirebaseAuth, FirebaseFirestore> {
-    val existing = FirebaseApp.getApps(context).firstOrNull()
+    val existing = FirebaseApp.getApps(context).firstOrNull{it.name=="local-demo"}
     val app = existing ?: FirebaseApp.initializeApp(context,
-        FirebaseOptions.Builder().setProjectId("demo-ordo").setApplicationId("1:123:android:ordo").setApiKey("demo-ordo").build())
+        FirebaseOptions.Builder().setProjectId("demo-ordo").setApplicationId("1:123:android:ordo").setApiKey("demo-ordo").build(),"local-demo")
     val auth = FirebaseAuth.getInstance(app)
     val db = FirebaseFirestore.getInstance(app)
     if (existing == null) {

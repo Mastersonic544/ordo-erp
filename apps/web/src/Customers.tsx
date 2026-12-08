@@ -58,7 +58,7 @@ export function Customers({session,stores,online,onReceipt}:{session:Session;sto
         const data=new FormData(e.currentTarget);
         const text=(key:string)=>String(data.get(key)??'').trim();
         void task.run(async()=>{
-          const updated=await saveCustomer(db,bid,profile?.store??store,text('name'),{phone:text('phone'),address:text('address'),notes:text('notes')},profile);
+          const updated=await saveCustomer(db,bid,profile?.store??store,text('name'),{phone:text('phone'),address:text('address'),notes:text('notes')},profile,session.user.uid);
           if(!profile)setSelected(updated.id);
           setSaved(true);
         });

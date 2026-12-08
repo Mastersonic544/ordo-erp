@@ -62,8 +62,13 @@
 .dashboard-chart-key li>span{border-radius:2px;width:9px;height:9px;flex:none}
 .customer-payment-split{height:14px;border-radius:6px;overflow:hidden;background:#f4c58c}
 .customer-payment-split span{height:100%;display:block;background:#087e6c}
+.switch-pill{border-radius:999px;min-width:70px;background:#edf2ef;color:#43534b}
+.switch-pill[aria-checked=true]{background:#087a64;color:white;border-color:#087a64}
+.worker-tasks{border:1px solid var(--line);border-radius:8px;margin:0;padding:10px}
+.worker-tasks legend{font-weight:600;padding-inline:4px}
 @media(max-width:759px){
-  .phone nav.advanced-navigation{grid-template-columns:repeat(7,minmax(0,1fr))}
+  .phone nav.advanced-navigation{grid-template-columns:repeat(6,minmax(0,1fr))}
+  .phone nav.advanced-navigation.with-customers{grid-template-columns:repeat(8,minmax(0,1fr))}
   .phone nav.advanced-navigation button{font-size:clamp(8px,2.55vw,12px);padding-inline:1px}
 }
 .dashboard-hour-labels{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:3px}

@@ -20,11 +20,18 @@ body{font-size:14px}.register{min-height:100vh;display:grid;grid-template-column
   .register .search-tools{flex-wrap:wrap}
   .register .search-tools>*:first-child{min-width:165px}
   .register .checkout button,.register .table button,.register .checkout input,.register .rail button{min-height:44px}
+  .register:not(.embedded-register){grid-template-rows:auto minmax(0,1fr)}
+  .register:not(.embedded-register)>aside.rail{position:fixed;inset:auto 0 0;z-index:4;display:flex;flex-wrap:nowrap;justify-content:center;border-top:1px solid var(--line);padding:4px 4px calc(4px + env(safe-area-inset-bottom))}
+  .register:not(.embedded-register)>aside.rail button{flex:1;min-width:0;justify-content:center;padding:4px;font-size:11px;white-space:nowrap}
+  .register:not(.embedded-register)>aside.rail label{display:none}
+  .register:not(.embedded-register)>main{padding-bottom:calc(66px + env(safe-area-inset-bottom))}
 }
 .receipt-logo{display:block;width:auto;max-width:120px;height:auto;max-height:64px;object-fit:contain;margin-bottom:5px}
 .customer-matches{list-style:none;padding:0;margin:0;display:grid;gap:3px}
 .customer-matches button{width:100%;text-align:start}
 .checkout-actions>*{flex:1}
+.receipt-print-option input{width:20px;min-height:20px;min-width:20px}
+.search-tools:has(button){flex-wrap:wrap}
 @media print{
   @page{margin:2mm}
   .purchase-receipt[data-paper="58"]{width:54mm;max-width:100%;font-size:9pt}

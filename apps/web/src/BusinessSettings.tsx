@@ -1,7 +1,8 @@
 import {useState} from 'react';
-import {doc,updateDoc} from 'firebase/firestore';
+import {doc,writeBatch} from 'firebase/firestore';
 import {tr} from '../../../packages/contracts/language';
 import {db,useTask,type Session} from '../../../packages/contracts/ui';
+import {activity} from '../../../packages/contracts/activity';
 
 async function receiptImage(file:File) {
   if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>10_000_000)throw Error('Choose a PNG, JPEG or WebP under 10 MB.');
@@ -35,7 +36,10 @@ export function BusinessSettings({session,online}:{session:Session;online:boolea
     setSaved(false);
     void task.run(async()=>{
       if(!name.trim())throw Error('Enter the business name.');
-      await updateDoc(doc(db,'businesses',bid),{name:name.trim(),receiptLogo:logo,receiptWidth:width,advanced});
+      const batch=writeBatch(db);
+      batch.update(doc(db,'businesses',bid),{name:name.trim(),receiptLogo:logo,receiptWidth:width,advanced});
+      batch.set(...activity(db,bid,session.user.uid,'Business settings updated',name.trim()));
+      await batch.commit();
       setSaved(true);
     });
   }}>
@@ -50,7 +54,10 @@ export function BusinessSettings({session,online}:{session:Session;online:boolea
     <label>{tr("Receipt paper")}<select value={width} onChange={event=>setWidth(event.target.value as typeof width)}>
       <option value="a4">{tr("Standard paper")}</option><option value="58">58 mm</option><option value="80">80 mm</option>
     </select></label>
-    <label className="row"><input type="checkbox" checked={advanced} onChange={event=>setAdvanced(event.target.checked)}/>{tr("Advanced mode")}</label>
+    <div className="row between"><label htmlFor="advanced-mode">{tr("Advanced mode")}</label>
+      <button type="button" className="switch-pill" id="advanced-mode" role="switch" aria-checked={advanced} onClick={()=>setAdvanced(!advanced)}>
+        {tr(advanced?"On":"Off")}
+      </button></div>
     {task.message&&<p className="error" role="alert">{tr(task.message)}</p>}
     {saved&&<p className="ok" role="status">{tr("Business settings saved.")}</p>}
     <button className="primary" disabled={!online||task.busy}>{tr("Save settings")}</button>

@@ -4,7 +4,7 @@
  "build":{"beforeDevCommand":"npx --no-install vite","beforeBuildCommand":"npx --no-install vite build","devUrl":"http://localhost:5174","frontendDist":"../dist"},
  "app":{
   "windows":[{"title":"ORDO Register","width":1366,"height":768,"minWidth":1024,"minHeight":600}],
-  "security":{"csp":"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost http://127.0.0.1:18080 http://127.0.0.1:9099; object-src 'none'; frame-src 'none'; base-uri 'none'"}
+  "security":{"csp":"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost http://127.0.0.1:18080 http://127.0.0.1:9099 https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://ordo.ordo-workspace-demo.workers.dev; object-src 'none'; frame-src 'none'; base-uri 'none'"}
  },
  "bundle":{"active":true,"targets":["nsis"],"icon":["icons/icon.ico","icons/icon.png"]}
 }

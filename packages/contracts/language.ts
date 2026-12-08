@@ -170,6 +170,20 @@ Store added.|Magasin ajouté.
 Enter the store name.|Saisissez le nom du magasin.
 Add cashier|Ajouter un caissier
 Cashier access|Accès des caissiers
+Worker access|Accès des employés
+Worker details|Détails de l’employé
+Worker name|Nom de l’employé
+Save worker|Enregistrer l’employé
+Worker sign-in|Identifiants de l’employé
+Add worker|Ajouter un employé
+No workers yet.|Aucun employé pour le moment.
+Assigned tasks|Tâches attribuées
+Complete sales and take payments|Finaliser les ventes et encaisser
+Create and access devis|Créer et consulter les devis
+Print receipt after sale|Imprimer le reçu après la vente
+Enable Advanced mode to view customers.|Activez le mode avancé pour voir les clients.
+Loading history…|Chargement de l’historique…
+History could not be loaded.|Impossible de charger l’historique.
 Business and receipts|Entreprise et reçus
 Business name|Nom de l’entreprise
 Receipt logo|Logo du reçu

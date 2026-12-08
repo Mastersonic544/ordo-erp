@@ -1,5 +1,12 @@
 # ORDO QA
 
+## Shared web, Windows and Android register
+
+- The hosted owner session survived a reload. In simple mode the Customers and Quotes tabs stayed hidden, and History remained available. At 390 × 844 the owner navigation stayed against the viewport bottom while History scrolled.
+- Android uses the hosted checkout, with a native camera bridge and Android print and PDF dialogs. Windows uses the same hosted Firebase project. Receipt auto-print is a per-device, per-account setting.
+- The hosted fixtures include nine synthetic customer scenarios and twelve quotes across three stores. Worker customer creation and financial actions are governed by Firebase rules and owner-assigned tasks.
+- Background alerts are opt-in on native Android or a compatible installed web app. The cloud jobs report key stock and access events with generic lock-screen notifications. No physical receipt printer was connected for a paper-output check.
+
 ## Business branding, customer deposits and devis
 
 - In the local in-app browser, enabled Advanced mode, created a customer with a phone number, saved a zero-deposit quote, and downloaded its PDF. The same customer appeared in checkout search. A TND 12.000 sale recorded TND 5.000 paid and TND 7.000 due. The receipt and Central Store customer dashboard showed the same outstanding balance.

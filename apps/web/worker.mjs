@@ -1,7 +1,10 @@
+import {pushRequest,pushScheduled} from './push.mjs';
+
 const identity = 'https://identitytoolkit.googleapis.com/v1';
 const oauth = 'https://oauth2.googleapis.com/token';
 const encoder = new TextEncoder();
-let serviceToken;
+const desktopOrigin = 'http://tauri.localhost';
+const serviceTokens = new Map();
 
 function response(status, data) {
   return Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -17,8 +20,9 @@ function jsonPart(value) {
 
 async function accountToken(secret) {
   const now = Math.floor(Date.now() / 1000);
-  if (serviceToken?.expires > now + 60) return serviceToken.value;
   const credential = JSON.parse(secret);
+  const cached=serviceTokens.get(credential.client_email);
+  if (cached?.expires > now + 60) return cached.value;
   const pem = credential.private_key.replace(/-----[^-]+-----|\s/g, '');
   const key = await crypto.subtle.importKey('pkcs8', Uint8Array.from(atob(pem), char => char.charCodeAt(0)),
     { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
@@ -38,8 +42,16 @@ async function accountToken(secret) {
   });
   if (!reply.ok) throw Error('Account service authentication failed.');
   const token = await reply.json();
-  serviceToken = { value: token.access_token, expires: now + token.expires_in };
-  return serviceToken.value;
+  serviceTokens.set(credential.client_email,{value:token.access_token,expires:now+Number(token.expires_in)});
+  return token.access_token;
+}
+
+async function androidNotification(env,registration,validateOnly=false){
+  const token=await accountToken(env.PUSH_FCM_CREDENTIAL);
+  return send('https://fcm.googleapis.com/v1/projects/'+env.FIREBASE_PROJECT_ID+'/messages:send',{
+    validate_only:validateOnly,
+    message:{token:registration,data:{destination:'history'},android:{priority:'high',ttl:'300s',collapse_key:'ordo-activity'}},
+  },token);
 }
 
 function send(url, data, token, method = 'POST') {
@@ -56,7 +68,7 @@ async function changeCashierLogin(request, env) {
   const authorization = request.headers.get('Authorization') ?? '';
   if (!authorization.startsWith('Bearer ')) return response(401, { error: 'Sign in to continue.' });
   const origin = request.headers.get('Origin');
-  if (origin && origin !== new URL(request.url).origin) return response(403, { error: 'Access denied.' });
+  if (origin && origin !== new URL(request.url).origin && origin !== desktopOrigin) return response(403, { error: 'Access denied.' });
   const body = await request.text();
   let change;
   try { change = body.length <= 2048 ? JSON.parse(body) : null; }
@@ -137,8 +149,20 @@ async function updateLogin(env, uid, email, password, members, authorization) {
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
+    if (pathname === '/api/push-key' || pathname === '/api/push-subscription') {
+      try { return await pushRequest(request,env,androidNotification); }
+      catch { return response(502,{error:'Background alerts could not be updated.'}); }
+    }
     if (pathname !== '/api/cashier-login') return env.ASSETS.fetch(request);
-    try { return await changeCashierLogin(request, env); }
-    catch { return response(502, { error: 'Cashier sign-in details could not be updated.' }); }
+    const desktop=request.headers.get('Origin')===desktopOrigin;
+    let result;
+    if(desktop&&request.method==='OPTIONS')result=new Response(null,{status:204,headers:{
+      'Access-Control-Allow-Methods':'POST','Access-Control-Allow-Headers':'Authorization,Content-Type',
+    }});
+    else try { result=await changeCashierLogin(request, env); }
+    catch { result=response(502, { error: 'Cashier sign-in details could not be updated.' }); }
+    if(desktop)result.headers.set('Access-Control-Allow-Origin',desktopOrigin);
+    return result;
   },
+  async scheduled(event,env){await pushScheduled(env,event.scheduledTime,androidNotification);},
 };

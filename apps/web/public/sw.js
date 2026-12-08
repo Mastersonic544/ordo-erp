@@ -1,4 +1,4 @@
-const CACHE='ordo-shell-v11';
+const CACHE='ordo-shell-v12';
 self.addEventListener('install', event=>event.waitUntil((async()=>{
   const cache=await caches.open(CACHE);
   const response=await fetch('/',{cache:'reload'});
@@ -32,6 +32,11 @@ self.addEventListener('notificationclick',event=>{
   event.waitUntil((async()=>{
     const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
     const open=windows.find(client=>new URL(client.url).origin===self.location.origin);
-    if(open){await open.navigate('/#/inbox');await open.focus();}else await self.clients.openWindow('/#/inbox');
+    const target=event.notification.data?.url==='/#/history'?'/#/history':'/#/inbox';
+    if(open){await open.navigate(target);await open.focus();}else await self.clients.openWindow(target);
   })());
 });
+
+self.addEventListener('push',event=>event.waitUntil(self.registration.showNotification('ORDO activity',{
+  body:'Open History to review an important change.',tag:'ordo-activity',data:{url:'/#/history'},
+})));

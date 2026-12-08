@@ -2,7 +2,7 @@ import { language,setLanguage,tr } from '../../../packages/contracts/language';
 import { Fragment,useEffect,useRef,useState } from 'react';
 import { invoke,isTauri } from '@tauri-apps/api/core';
 import { signOut } from 'firebase/auth';
-import { collectCash,maxBasketLines,money,paidAmount,parseMoney,receiptVat,saleLines,sellBasket,type Basket,type Product,type Sale,type SaleMethod } from '../../../packages/contracts/model';
+import { canDo,collectCash,maxBasketLines,money,paidAmount,parseMoney,receiptVat,saleLines,sellBasket,type Basket,type Product,type Sale,type SaleMethod } from '../../../packages/contracts/model';
 import { auth,db,Icon,Logo,Connectivity,useFeed,useTask,refLabel,time,type Session } from '../../../packages/contracts/ui';
 import { cleanCustomerName,saveCustomer,watchCustomers,type Customer } from '../../../packages/contracts/customers';
 import { saveQuote,type Quote } from '../../../packages/contracts/quotes';
@@ -11,14 +11,25 @@ import './register.css';
 
 type Draft = Basket & {method?:SaleMethod; received?:number};
 const native = isTauri();
+type PhoneBridge={scanBarcode:()=>void;printReceipt:()=>void};
+const phone=()=>(window as Window&{OrdoPhone?:PhoneBridge}).OrdoPhone;
+export function printReceipt(){
+  const bridge=phone();
+  if(bridge)bridge.printReceipt();else window.print();
+}
 
 export function Register({session,embedded=false}:{session:Session;embedded?:boolean}){
   const {business,bid,user,member}=session;
   const store=member.store??'main';
   const scope={tenant:bid,account:user.uid,register:member.register+(store==='main'?'':'@'+store)};
+  const printKey='ordo:receipt-print:'+bid+':'+user.uid;
+  const [autoPrint,setAutoPrint]=useState(()=>{try{return localStorage.getItem(printKey)==='true';}catch{return false;}});
+  const [printAfter,setPrintAfter]=useState('');
   const storageKey=JSON.stringify(['ordo-basket',bid,user.uid,member.register,store]);
   const {feed,online,loading,error}=useFeed(session,true);
-  const [view,setView]=useState<'sales'|'history'|'quotes'>('sales');
+  const [view,setView]=useState<'sales'|'history'|'quotes'|'customers'>('sales');
+  const [directorySearch,setDirectorySearch]=useState('');
+  const [addCustomerOpen,setAddCustomerOpen]=useState(false);
   const [lastQuote,setLastQuote]=useState<Quote>();
   const [customerList,setCustomerList]=useState<Customer[]>([]);
   const [customersReady,setCustomersReady]=useState(false);
@@ -43,6 +54,9 @@ export function Register({session,embedded=false}:{session:Session;embedded?:boo
   const receivedFor=(sale:Sale)=>paidAmount(sale,feed.payments);
   const moneyOf=(amount:number)=>money(amount,business);
   const effectiveMethod=draft?.method??method;
+  const allowSales=canDo(member,'sales');
+  const allowQuotes=business.advanced&&canDo(member,'quotes');
+  const allowCreateCustomer=canDo(member,'customers');
   const customerInput=cleanCustomerName(draft?.customer??'');
   const matches=customerInput?customerList.filter(row=>row.name.toLowerCase().includes(customerInput.toLowerCase())).slice(0,6):[];
   const existingCustomer=customerList.find(row=>row.name.toLowerCase()===customerInput.toLowerCase());
@@ -62,6 +76,11 @@ export function Register({session,embedded=false}:{session:Session;embedded?:boo
     });
     return ()=>{current=false;};
   },[storageKey]);
+  useEffect(()=>{
+    if(!printAfter||last?.id!==printAfter)return;
+    setPrintAfter('');
+    printReceipt();
+  },[printAfter,last?.id]);
   useEffect(()=>{
     const keys=(e:KeyboardEvent)=>{
       if(e.key==='F2'||e.key==='F4'){
@@ -93,6 +112,17 @@ export function Register({session,embedded=false}:{session:Session;embedded?:boo
       if(fromSearch){setQuery('');search.current?.focus();}
     });
   }
+  function addBarcode(value:string){
+    const scanned=value.trim().toLowerCase();
+    const product=feed.products.find(row=>row.active&&(row.barcode.toLowerCase()===scanned||row.sku.toLowerCase()===scanned));
+    if(product)add(product,true);
+    else setQuery(value);
+  }
+  useEffect(()=>{
+    const scanned=(event:Event)=>{const value=(event as CustomEvent<string>).detail;if(view==='sales'&&value)addBarcode(value);};
+    window.addEventListener('ordo:barcode',scanned);
+    return ()=>window.removeEventListener('ordo:barcode',scanned);
+  });
   function changeQuantity(productId:string,quantity:number){
     if(!draft||draft.method||task.busy||!Number.isInteger(quantity)||quantity<0)return;
     const current=lines.find(line=>line.product===productId);
@@ -121,6 +151,7 @@ export function Register({session,embedded=false}:{session:Session;embedded?:boo
       setLast(sale);
       setReceived('');
       await persist(null);
+      if(autoPrint)setPrintAfter(sale.id);
     }catch(e){
       if(e instanceof Error&&['Price or product changed. Re-add the item.','Insufficient current stock.','Check cash received.','Enter the customer name for an unpaid sale.'].includes(e.message))
         await persist({...basket,method:undefined,received:undefined});
@@ -131,7 +162,8 @@ export function Register({session,embedded=false}:{session:Session;embedded?:boo
     if(!customerInput)throw Error('Enter a customer name.');
     if(basket.customerId)return basket;
     if(!customersReady)throw Error('Wait for the customer list to load.');
-    const linked=existingCustomer??await saveCustomer(db,bid,store,customerInput,{phone:basket.customerPhone?.trim()??'',address:'',notes:''});
+    if(!existingCustomer&&!allowCreateCustomer)throw Error('Ask the owner to add this customer before checkout.');
+    const linked=existingCustomer??await saveCustomer(db,bid,store,customerInput,{phone:basket.customerPhone?.trim()??'',address:'',notes:''},undefined,user.uid);
     const tied={...basket,customer:linked.name,customerId:linked.id,customerPhone:basket.customerPhone?.trim()??''};
     await persist(tied);
     return tied;
@@ -156,14 +188,35 @@ export function Register({session,embedded=false}:{session:Session;embedded?:boo
     <aside className="rail" aria-label={tr("Register navigation")}>
       <button className={view==='sales'?'selected':'flat'} onClick={()=>{setView('sales');setSelected('');task.clear();}}><Icon name="sales"/>{tr("Sales")}</button>
       <button className={view==='history'?'selected':'flat'} onClick={()=>openHistory()}><Icon name="history"/>{tr("Receipts")}</button>
-      {business.advanced&&<button className={view==='quotes'?'selected':'flat'} onClick={()=>{setLastQuote(undefined);setView('quotes');}}><Icon name="quote"/>{tr("Quotes")}</button>}
+      {allowQuotes&&<button className={view==='quotes'?'selected':'flat'} onClick={()=>{setLastQuote(undefined);setView('quotes');}}><Icon name="quote"/>{tr("Quotes")}</button>}
+      {business.advanced&&member.role==='cashier'&&<button className={view==='customers'?'selected':'flat'} onClick={()=>{task.clear();setView('customers');}}><Icon name="customers"/>{tr("Customers")}</button>}
       {!embedded&&<label>{tr("Language")}<select value={language()} onChange={e=>setLanguage(e.target.value==='fr'?'fr':'en')}><option value="en">English</option><option value="fr">Français</option></select></label>}
       {!embedded&&<button className="logout" onClick={()=>void signOut(auth)}>{tr("Sign out")}</button>}
     </aside>
     <Content className="register-content">
       {(error||task.message)&&<p className="error" role="alert">{tr(error||task.message)}</p>}
       {!online&&!loading&&<p className="quiet">{tr("Stock may be stale. Checkout requires a connection.")}</p>}
-      {view==='quotes'?<Quotes session={session} initial={lastQuote}/>:view==='sales'?<>
+      {view==='quotes'&&allowQuotes?<Quotes session={session} initial={lastQuote}/>:view==='customers'&&business.advanced?
+        <section className="workspace stack"><h1>{tr("Customers")}</h1>
+          {allowCreateCustomer&&<button className="primary" onClick={()=>setAddCustomerOpen(!addCustomerOpen)}>{tr(addCustomerOpen?'Cancel':'Add customer')}</button>}
+          {allowCreateCustomer&&addCustomerOpen&&<form className="panel stack" onSubmit={event=>{
+            event.preventDefault();
+            const form=new FormData(event.currentTarget);
+            void task.run(async()=>{
+              await saveCustomer(db,bid,store,String(form.get('name')??''),{
+                phone:String(form.get('phone')??'').trim(),address:'',notes:'',
+              },undefined,user.uid);
+              setDirectorySearch('');setAddCustomerOpen(false);
+            });
+          }}>
+            <label>{tr("Customer name")}<input required name="name" maxLength={120}/></label>
+            <label>{tr("Phone (optional)")}<input name="phone" type="tel" maxLength={40}/></label>
+            <button className="primary" disabled={!online||task.busy}>{tr("Save customer")}</button>
+          </form>}
+          <label>{tr("Search customers")}<input type="search" value={directorySearch} onChange={event=>setDirectorySearch(event.target.value)}/></label>
+          <div className="lines">{customerList.filter(customer=>customer.name.toLowerCase().includes(directorySearch.trim().toLowerCase()))
+            .sort((first,second)=>first.name.localeCompare(second.name)).map(customer=><p className="head" key={customer.id}>{customer.name}</p>)}</div>
+        </section>:view!=='history'&&(allowSales||allowQuotes)?<>
         <div className="row between title-line"><h1>{tr("Checkout")}</h1><span className="quiet shortcuts">{tr("F2 Search · F4 Checkout")}</span></div>
         <div className="board"><div className="stack">
           <section className="panel catalog"><h2>{tr("Items")}</h2><form className="row search-tools" onSubmit={e=>{
@@ -171,7 +224,8 @@ export function Register({session,embedded=false}:{session:Session;embedded?:boo
             const match=lookup&&(feed.products.find(p=>p.active&&(p.barcode.toLowerCase()===lookup||p.sku.toLowerCase()===lookup))??(products.length===1?products[0]:undefined));
             if(match)add(match,true);
           }}><input ref={search} aria-label={tr("Search catalog")} type="search" placeholder={tr("Search by name or barcode")} value={query} onChange={e=>setQuery(e.target.value)}/>
-          <select aria-label={tr("Category")} value={category} onChange={e=>setCategory(e.target.value)}><option value="">{tr("All categories")}</option>{categories.map(x=><option key={x}>{x}</option>)}</select></form>
+          <select aria-label={tr("Category")} value={category} onChange={e=>setCategory(e.target.value)}><option value="">{tr("All categories")}</option>{categories.map(x=><option key={x}>{x}</option>)}</select>
+          {phone()&&<button type="button" onClick={()=>phone()?.scanBarcode()}><Icon name="barcode"/> {tr("Scan barcode")}</button>}</form>
           <div className="body-rows">
             {products.length>0?<ul className="catalog-grid">{products.map(product=>{
               const quantity=lines.find(line=>line.product===product.id)?.quantity??0;
@@ -213,7 +267,7 @@ export function Register({session,embedded=false}:{session:Session;embedded?:boo
                 </div>;
               })}</div>}
           </section>
-          {last&&<div className="panel row between wrap sale-complete"><p className="ok" role="status">Sale recorded · {refLabel(last.id)}</p><div className="row wrap"><button onClick={()=>openHistory(last.id)}>{tr("Open receipt")}</button><button onClick={()=>window.print()}>{tr("Print receipt")}</button></div></div>}
+          {last&&<div className="panel row between wrap sale-complete"><p className="ok" role="status">Sale recorded · {refLabel(last.id)}</p><div className="row wrap"><button onClick={()=>openHistory(last.id)}>{tr("Open receipt")}</button><button onClick={printReceipt}>{tr("Print receipt")}</button></div></div>}
         </div><section className="panel checkout stack"><h2>{tr("Payment")}</h2><div className="row between"><span>{tr("Total")}</span><strong className="grand">{moneyOf(total)}</strong></div>
           {!business.advanced&&<label>{tr("Payment method")}<select disabled={!!draft?.method||task.busy} value={effectiveMethod} onChange={e=>setMethod(e.target.value==='cash'?'cash':'unpaid')}><option value="cash">{tr("Cash")}</option><option value="unpaid">{tr("On account")}</option></select></label>}
           {draft&&<label>{tr(business.advanced||effectiveMethod==='unpaid'?"Customer name (required)":"Customer name (optional)")}<input maxLength={120} value={draft.customer??''} disabled={!!draft.method||task.busy} onChange={e=>setDraft({...draft,customer:e.target.value,customerId:undefined})}/></label>}
@@ -225,16 +279,19 @@ export function Register({session,embedded=false}:{session:Session;embedded?:boo
           </>}
           {(business.advanced||effectiveMethod==='cash')&&<><label>{tr(business.advanced?"Amount paid or proposed deposit":"Cash received")}<input inputMode="decimal" placeholder={(0).toFixed(business.exponent)} disabled={!!draft?.method||task.busy} value={draft?.received==null?received:(draft.received/10**business.exponent).toFixed(business.exponent)} onChange={e=>setReceived(e.target.value)}/></label>
           {!business.advanced&&<div className="row between"><span>{tr("Change")}</span><strong>{change===undefined?'—':moneyOf(change)}</strong></div>}</>}
+          {allowSales&&<label className="row receipt-print-option"><input type="checkbox" checked={autoPrint} onChange={e=>{
+            const enabled=e.target.checked;setAutoPrint(enabled);try{localStorage.setItem(printKey,String(enabled));}catch{}
+          }}/>{tr("Print receipt after sale")}</label>}
           <div className="row wrap checkout-actions">
-            <button ref={finalizeButton} className="primary" disabled={!draft||!online||task.busy||!ready||(business.advanced&&!customerInput)} onClick={()=>void task.run(finalize)}>{tr(draft?.method?'Retry checkout':'Finalize sale')}</button>
-            {business.advanced&&<button disabled={!draft||!customerInput||!online||task.busy||!!draft.method} onClick={()=>void task.run(quote)}>{tr("Create quote")}</button>}
+            {allowSales&&<button ref={finalizeButton} className="primary" disabled={!draft||!online||task.busy||!ready||(business.advanced&&!customerInput)} onClick={()=>void task.run(finalize)}>{tr(draft?.method?'Retry checkout':'Finalize sale')}</button>}
+            {allowQuotes&&<button disabled={!draft||!customerInput||!online||task.busy||!!draft.method} onClick={()=>void task.run(quote)}>{tr("Create quote")}</button>}
           </div>
         </section></div>
       </>:<section className="workspace stack"><h1>{tr("Receipts")}</h1>{receipt?
         <div className="panel stack"><button className="flat row" onClick={()=>openHistory()}><Icon name="back"/> {tr("All receipts")}</button>
           <Receipt sale={receipt} amountPaid={receivedFor(receipt)} session={session} storeName={feed.stores.find(s=>s.id===receipt.store)?.name??business.storeName}/>
-          <div className="row wrap"><button onClick={()=>window.print()}>{tr("Print receipt")}</button>
-          {receivedFor(receipt)<receipt.total&&<button className="primary" disabled={!online||task.busy} onClick={()=>{
+          <div className="row wrap"><button onClick={printReceipt}>{tr("Print receipt")}</button>
+          {allowSales&&receivedFor(receipt)<receipt.total&&<button className="primary" disabled={!online||task.busy} onClick={()=>{
             if(window.confirm('Record '+moneyOf(receipt.total-receivedFor(receipt))+' in cash for this receipt?'))void task.run(()=>collectCash(db,bid,receipt,user.uid));
           }}>{tr("Record cash payment")}</button>}</div>
         </div>:<div className="panel lines">{feed.sales.length?feed.sales.map(s=><button className="list-button" key={s.id} onClick={()=>openHistory(s.id)}>

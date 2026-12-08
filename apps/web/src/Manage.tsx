@@ -1,14 +1,17 @@
 import { tr } from '../../../packages/contracts/language';
+import { isTauri } from '@tauri-apps/api/core';
 import { useEffect,useState,type FormEvent } from 'react';
 import { deleteApp,initializeApp } from 'firebase/app';
 import { createUserWithEmailAndPassword,deleteUser,inMemoryPersistence,setPersistence,signInWithEmailAndPassword } from 'firebase/auth';
-import { collection,getDocFromServer,onSnapshot,runTransaction,setDoc,writeBatch } from 'firebase/firestore';
-import { makeAuth,parseMoney,parseUnitCost,stockDoc,storeDoc,tokens,usingEmulators,type Product,type Membership } from '../../../packages/contracts/model';
+import { collection,getDocFromServer,onSnapshot,runTransaction,writeBatch } from 'firebase/firestore';
+import { makeAuth,parseMoney,parseUnitCost,stockDoc,storeDoc,tokens,usingEmulators,workerTasks,type Product,type Membership,type WorkerTask } from '../../../packages/contracts/model';
 import { db,useTask,type Session } from '../../../packages/contracts/ui';
 import { parseVatRate,tunisiaVatRates } from '../../../packages/contracts/vat';
+import {activity,importantEvent} from '../../../packages/contracts/activity';
 
 type Store = {id:string;name:string};
 type Cashier = Membership&{id:string;email?:string;name?:string};
+const taskLabels:Record<WorkerTask,string>={sales:'Complete sales and take payments',customers:'Add customers',quotes:'Create and access devis'};
 
 export function Manage({session,stores,products,mode,item,initialStore='main',online,staffId,onStore,onStaff}:{session:Session;stores:Store[];products:Product[];mode:'item'|'manage';item?:Product;initialStore?:string;online:boolean;staffId?:string;onStore?:(id:string)=>void;onStaff?:(id:string)=>void}){
   const task=useTask();
@@ -57,8 +60,12 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
       await runTransaction(db,async t=>{
         const latest=(await t.get(ref)).data();
         if(latest?.version!==item.version)throw Error('The item changed. Reopen it and try again.');
-        t.update(ref,{name,category:field('category'),price,...vat,active:data.get('active')==='on',version:item.version+1});
+        const active=data.get('active')==='on';
+        t.update(ref,{name,category:field('category'),price,...vat,active,version:item.version+1});
         t.set(storeDoc(db,bid,'productPrivate',item.id),{supplier:supply});
+        const event=activity(db,bid,session.user.uid,active===item.active?'Item edited':active?'Item restored':'Item archived',name);
+        t.set(...event);
+        if(item.active&&!active)t.set(...importantEvent(db,bid,session.user.uid,'activity',event[0].id));
       });
       return 'Item updated.';
     }
@@ -82,6 +89,7 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
     const costRef=crypto.randomUUID();
     batch.set(storeDoc(db,bid,'stockCosts',costRef),{store,product:id,unitCost});
     batch.set(stockDoc(db,bid,store,id),{quantity:Number(field('quantity')),threshold:Number(field('threshold')),version:1,costRef});
+    batch.set(...activity(db,bid,session.user.uid,'Item added',name,store,Number(field('quantity'))));
     await batch.commit();
     return 'Item added.';
   }
@@ -104,7 +112,8 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
       try{
         await runTransaction(db,async t=>{
           if((await t.get(target)).exists())throw Error('This account already belongs to this business.');
-          t.set(target,{email,name:value(data,'name'),active:true,role:'cashier',register:value(data,'register'),store:value(data,'store')});
+          t.set(target,{email,name:value(data,'name'),active:true,role:'cashier',register:value(data,'register'),store:value(data,'store'),tasks:data.getAll('tasks')});
+          t.set(...activity(db,bid,session.user.uid,'Cashier added',value(data,'name')||email,value(data,'store')));
         });
       }catch(e){
         if(created){
@@ -121,7 +130,10 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
     const ref=storeDoc(db,bid,'members',selected.id);
     const name=value(data,'name');
     if(!name)throw Error('Enter the cashier name.');
-    await setDoc(ref,{name,store:value(data,'store'),register:value(data,'register')},{merge:true});
+    const batch=writeBatch(db);
+    batch.update(ref,{name,store:value(data,'store'),register:value(data,'register'),tasks:data.getAll('tasks')});
+    batch.set(...activity(db,bid,session.user.uid,'Cashier details updated',name,value(data,'store')));
+    await batch.commit();
     return 'Cashier details updated.';
   }
   async function changeCashierLogin(data:FormData) {
@@ -129,7 +141,7 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
     const email=value(data,'email').toLowerCase();
     const password=String(data.get('password')??'');
     if(!email&&!password)throw Error('Enter a new email or password.');
-    const result=await fetch('/api/cashier-login',{
+    const result=await fetch(isTauri()?'https://ordo.ordo-workspace-demo.workers.dev/api/cashier-login':'/api/cashier-login',{
       method:'POST',
       headers:{Authorization:'Bearer '+await session.user.getIdToken(),'Content-Type':'application/json'},
       body:JSON.stringify({business:bid,uid:selected.id,...(email?{email}:{}),...(password?{password}:{})}),
@@ -139,22 +151,28 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
     return 'Cashier sign-in details updated.';
   }
   if(staffId)return <div className="stack">
-    <h1>{selected?.name||selected?.email||tr("Cashier access")}</h1>
+    <h1>{selected?.name||selected?.email||tr("Worker access")}</h1>
     {task.message&&<p role="alert" className="error">{tr(task.message)}</p>}
     {notice&&<p role="status" className="ok">{tr(notice)}</p>}
     {selected?<div className="management-grid">
       <form key={selected.id} className="panel stack" onSubmit={e=>submit(e,saveCashier)}>
-        <h2>{tr("Cashier details")}</h2>
-        <label>{tr("Cashier name")}<input name="name" maxLength={100} defaultValue={selected.name} required/></label>
+        <h2>{tr("Worker details")}</h2>
+        <label>{tr("Worker name")}<input name="name" maxLength={100} defaultValue={selected.name} required/></label>
         {locationField(selected.store??'main')}
         <label>{tr("Register ID")}<input name="register" maxLength={32} pattern="[A-Za-z0-9_\-]+" defaultValue={selected.register} required/></label>
-        <button className="primary" disabled={!online||task.busy}>{tr("Save cashier")}</button>
+        <fieldset className="stack worker-tasks"><legend>{tr("Assigned tasks")}</legend>{workerTasks.map(name=><label className="row" key={name}><input type="checkbox" name="tasks" value={name} defaultChecked={(selected.tasks??workerTasks).includes(name)}/>{tr(taskLabels[name])}</label>)}</fieldset>
+        <button className="primary" disabled={!online||task.busy}>{tr("Save worker")}</button>
       </form>
       <section className="panel stack">
-        <h2>{tr("Cashier access")}</h2>
+        <h2>{tr("Worker access")}</h2>
         <p>{tr(selected.active?"Active":"Disabled")}</p>
         <button disabled={!online||task.busy} onClick={()=>void task.run(async()=>{
-          await setDoc(storeDoc(db,bid,'members',selected.id),{active:!selected.active},{merge:true});
+          const batch=writeBatch(db);
+          batch.update(storeDoc(db,bid,'members',selected.id),{active:!selected.active});
+          const event=activity(db,bid,session.user.uid,selected.active?'Cashier access disabled':'Cashier access restored',selected.name||selected.email||selected.id,selected.store??'main');
+          batch.set(...event);
+          if(selected.active)batch.set(...importantEvent(db,bid,session.user.uid,'activity',event[0].id));
+          await batch.commit();
           setNotice(selected.active?'Cashier access disabled.':'Cashier access restored.');
         })}>{tr(selected.active?"Disable access":"Restore access")}</button>
       </section>
@@ -164,7 +182,7 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
         const data=new FormData(form);
         void task.run(async()=>{setNotice('');setNotice(await changeCashierLogin(data));form.reset();});
       }}>
-        <h2>{tr("Cashier sign-in")}</h2>
+        <h2>{tr("Worker sign-in")}</h2>
         <p className="quiet">{selected.email}</p>
         <label>{tr("New email")}<input type="email" name="email" maxLength={254} autoComplete="off"/></label>
         <label>{tr("New password")}<input type="password" name="password" minLength={8} maxLength={128} autoComplete="new-password"/></label>
@@ -204,17 +222,22 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
       <form className="panel stack" onSubmit={e=>submit(e,async data=>{
         const name=value(data,'name');
         if(!name)throw Error('Enter the store name.');
-        await setDoc(storeDoc(db,bid,'stores',crypto.randomUUID()),{name});
+        const batch=writeBatch(db);
+        const store=crypto.randomUUID();
+        batch.set(storeDoc(db,bid,'stores',store),{name});
+        batch.set(...activity(db,bid,session.user.uid,'Store added',name,store));
+        await batch.commit();
         return 'Store added.';
       })}><h2>{tr("Add store")}</h2><label>{tr("Store name")}<input name="name" maxLength={100} required/></label><button className="primary" disabled={!online||task.busy}>{tr("Add store")}</button></form>
-      <form className="panel stack" onSubmit={e=>submit(e,addCashier)}><h2>{tr("Add cashier")}</h2>{locationField()}
-        <label>{tr("Cashier name")}<input name="name" maxLength={100} required/></label>
+      <form className="panel stack" onSubmit={e=>submit(e,addCashier)}><h2>{tr("Add worker")}</h2>{locationField()}
+        <label>{tr("Worker name")}<input name="name" maxLength={100} required/></label>
         <label>{tr("Register ID")}<input name="register" maxLength={32} pattern="[A-Za-z0-9_\-]+" required/></label>
         <label>{tr("Email")}<input name="email" type="email" autoComplete="off" required/></label>
         <label>{tr("Initial password")}<input name="password" type="password" autoComplete="new-password" minLength={12} required/></label>
-        <button className="primary" disabled={!online||task.busy}>{tr("Add cashier")}</button>
+        <fieldset className="stack worker-tasks"><legend>{tr("Assigned tasks")}</legend>{workerTasks.map(name=><label className="row" key={name}><input type="checkbox" name="tasks" value={name} defaultChecked/>{tr(taskLabels[name])}</label>)}</fieldset>
+        <button className="primary" disabled={!online||task.busy}>{tr("Add worker")}</button>
       </form>
-      <section className="panel stack"><h2>{tr("Cashier access")}</h2>{staff?.length===0&&<p className="quiet">{tr("No cashiers yet.")}</p>}
+      <section className="panel stack"><h2>{tr("Worker access")}</h2>{staff?.length===0&&<p className="quiet">{tr("No workers yet.")}</p>}
         {staff?.map(m=><button key={m.id} className="list-button" onClick={()=>onStaff?.(m.id)}>
           <span><strong>{m.name||m.email||m.id}</strong><br/><small>{locations.find(s=>s.id===(m.store??'main'))?.name}</small></span>
           <small>{tr(m.active?"Active":"Disabled")}</small>

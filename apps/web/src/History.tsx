@@ -1,0 +1,71 @@
+import {useEffect,useState} from 'react';
+import {collection,onSnapshot,query,Timestamp,where} from 'firebase/firestore';
+import {tr} from '../../../packages/contracts/language';
+import {money,saleLines,type Count,type Payment,type Product,type Sale} from '../../../packages/contracts/model';
+import {type Quote} from '../../../packages/contracts/quotes';
+import {type Activity} from '../../../packages/contracts/activity';
+import {db,refLabel,time,type Session} from '../../../packages/contracts/ui';
+
+const categories=['All','Inventory','Sales','Payments','Devis','Administration'];
+const groups=['activity','sales','stockCounts','payments','quotes'] as const;
+type Group=(typeof groups)[number];
+type Entry={key:string;actor:string;store?:string;category:string;title:string;detail:string;createdAt:Timestamp;receipt?:string};
+
+export function History({session,stores,products,openReceipt}:{session:Session;stores:{id:string;name:string}[];products:Product[];openReceipt:(id:string)=>void}){
+  const {bid,business}=session;
+  const dateInStore=(date:Date)=>new Intl.DateTimeFormat('en-CA',{timeZone:business.timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(date);
+  const [from,setFrom]=useState(()=>dateInStore(new Date(Date.now()-6*86400000)));
+  const [to,setTo]=useState(()=>dateInStore(new Date()));
+  const [kind,setKind]=useState('All');
+  const [store,setStore]=useState('');
+  const [workers,setWorkers]=useState<Record<string,string>>({});
+  const [results,setResults]=useState<Partial<Record<Group,unknown[]>>>({});
+  const [error,setError]=useState('');
+  useEffect(()=>onSnapshot(collection(db,'businesses',bid,'members'),snapshot=>
+    setWorkers(Object.fromEntries(snapshot.docs.map(row=>[row.id,row.data().name||row.data().email||(row.data().role==='owner'?tr('Owner'):row.id)]))),
+    ()=>setError('History could not be loaded.')),[bid]);
+  useEffect(()=>{
+    setResults({});setError('');
+    if(!from||!to||from>to)return;
+    const earliest=Timestamp.fromMillis(Date.parse(from+'T00:00:00Z')-86400000);
+    const latest=Timestamp.fromMillis(Date.parse(to+'T00:00:00Z')+172800000);
+    const stops=groups.map(group=>onSnapshot(query(collection(db,'businesses',bid,group),where('createdAt','>=',earliest),where('createdAt','<',latest)),snapshot=>{
+      setResults(previous=>({...previous,[group]:snapshot.docs.map(row=>({id:row.id,...row.data()}))}));
+    },()=>setError('History could not be loaded.')));
+    return ()=>stops.forEach(stop=>stop());
+  },[bid,from,to]);
+  const format=(amount:number)=>money(amount,business);
+  const productName=(id:string)=>products.find(product=>product.id===id)?.name??id;
+  const sales=(results.sales??[]) as Sale[];
+  const saleStores=new Map(sales.map(sale=>[sale.id,sale.store??'main']));
+  const entries:Entry[]=[
+    ...((results.activity??[]) as Activity[]).map(row=>({key:'a'+row.id,actor:row.actor,store:row.store,category:row.kind.startsWith('Item')||row.kind==='Opening stock'?'Inventory':'Administration',
+      title:tr(row.kind),detail:row.label+(row.change?' · +'+row.change:''),createdAt:row.createdAt})),
+    ...sales.map(row=>({key:'s'+row.id,actor:row.actor,store:row.store??'main',category:'Sales',title:tr('Sale')+' '+refLabel(row.id),
+      detail:saleLines(row).map(line=>line.name+' −'+line.quantity).join(' · ')+' · '+format(row.total),createdAt:row.createdAt,receipt:row.id})),
+    ...((results.stockCounts??[]) as Count[]).map(row=>({key:'i'+row.id,actor:row.actor,store:row.store??'main',category:'Inventory',title:tr('Stock adjustment'),
+      detail:productName(row.product)+' · '+row.prior+' → '+row.quantity+' · '+row.reason,createdAt:row.createdAt})),
+    ...((results.payments??[]) as (Payment&{recordedBy?:string;store?:string})[]).map(row=>({key:'p'+row.id,actor:row.recordedBy??row.actor,
+      store:row.store??saleStores.get(row.saleId??row.id),category:'Payments',title:tr('Cash payment'),detail:format(row.amount),
+      createdAt:row.createdAt,receipt:row.saleId??row.id})),
+    ...((results.quotes??[]) as Quote[]).map(row=>({key:'q'+row.id,actor:row.actor,store:row.store,category:'Devis',title:tr('Quote')+' '+refLabel(row.id),
+      detail:row.customer+' · '+format(row.total),createdAt:row.createdAt})),
+  ];
+  const seen=entries.filter(row=>row.createdAt&&(!store||row.store===store)&&(kind==='All'||row.category===kind))
+    .filter(row=>{const day=dateInStore(row.createdAt.toDate());return day>=from&&day<=to;})
+    .sort((left,right)=>right.createdAt.toMillis()-left.createdAt.toMillis());
+  return <div className="stack"><h1>{tr("History")}</h1>
+    <div className="form-fields"><label>{tr("From")}<input type="date" value={from} onChange={event=>setFrom(event.target.value)}/></label>
+      <label>{tr("To")}<input type="date" value={to} min={from} onChange={event=>setTo(event.target.value)}/></label>
+      <label>{tr("Activity")}<select value={kind} onChange={event=>setKind(event.target.value)}>{categories.map(value=><option value={value} key={value}>{tr(value)}</option>)}</select></label>
+      <label>{tr("Store")}<select value={store} onChange={event=>setStore(event.target.value)}><option value="">{tr("All stores")}</option>{stores.map(location=><option key={location.id} value={location.id}>{location.name}</option>)}</select></label>
+    </div>
+    {error?<p className="error" role="alert">{tr(error)}</p>:<div className="panel dashboard-card lines">
+      {seen.length?seen.map(row=><article className="head row between wrap" key={row.key}>
+        <div><strong>{row.title}</strong><p>{row.detail}</p>
+          <small>{[time(row.createdAt,business),stores.find(location=>location.id===row.store)?.name,workers[row.actor]??row.actor].filter(Boolean).join(' · ')}</small></div>
+        {row.receipt&&<button onClick={()=>openReceipt(row.receipt!)}>{tr("Open receipt")}</button>}
+      </article>):<p className="quiet">{tr(Object.keys(results).length===groups.length?"No activity in this view.":"Loading history…")}</p>}
+    </div>}
+  </div>;
+}

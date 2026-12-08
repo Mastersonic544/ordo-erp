@@ -227,7 +227,7 @@ test('advanced checkout requires registered customers, records exact deposits an
   await updateDoc(doc(owner,'businesses',tenant),{name:'Gift Shop',advanced:true,receiptWidth:'58'});
   await assertFails(updateDoc(doc(second,'businesses',tenant),{advanced:false}));
   const branch='branch';
-  const customer=await saveCustomer(second,tenant,branch,'Order Customer',{phone:'12345678',address:'',notes:''});
+  const customer=await saveCustomer(second,tenant,branch,'Order Customer',{phone:'12345678',address:'',notes:''},undefined,'cashier2');
   await assert.rejects(saveCustomer(second,tenant,branch,' order customer '),/already in use/);
   await assertFails(getDoc(ref(second,'customerDetails',customer.id)));
   assert.equal((await data('customerDetails',customer.id)).phone,'12345678');
@@ -263,4 +263,11 @@ test('advanced checkout requires registered customers, records exact deposits an
   assert.equal(await data('payments',zero.id),undefined);
   await setDoc(ref(owner,'productPrivate',product),{supplier:'Example supplier'});
   await assertFails(getDoc(ref(second,'productPrivate',product)));
+  await assertFails(getDocs(collection(second,'businesses',tenant,'activity')));
+  await updateDoc(ref(owner,'members','cashier2'),{tasks:['customers']});
+  await assertFails(sellBasket(second,tenant,'cashier2','02',branch,'TND',{...basket,id:'worker-sale-denied'},'deposit',0));
+  await assertFails(saveQuote(second,tenant,'cashier2',branch,'TND',{...basket,id:'worker-quote-denied'},0));
+  await saveCustomer(second,tenant,branch,'Authorized Customer',undefined,undefined,'cashier2');
+  await updateDoc(ref(owner,'members','cashier2'),{tasks:[]});
+  await assert.rejects(saveCustomer(second,tenant,branch,'Unauthorized Customer'));
 });

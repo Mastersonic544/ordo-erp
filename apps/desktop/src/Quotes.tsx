@@ -86,7 +86,12 @@ export function Quotes({session,initial}:{session:Session;initial?:Quote}){
         <p className="quiet">{tr("Quote only. No payment recorded.")}</p>
       </article>
       <div className="row wrap">
-        <button type="button" disabled={task.busy} onClick={()=>void task.run(async()=>{(await pdf(quote)).save(filename);})}>{tr("Save PDF")}</button>
+        <button type="button" disabled={task.busy} onClick={()=>void task.run(async()=>{
+          const output=await pdf(quote);
+          const bridge=(window as Window&{OrdoPhone?:{savePdf:(data:string,name:string)=>void}}).OrdoPhone;
+          if(bridge)bridge.savePdf(output.output('datauristring').split(',')[1],filename);
+          else output.save(filename);
+        })}>{tr("Save PDF")}</button>
         <button type="button" disabled={task.busy} onClick={share}>{tr("Share quote")}</button>
         <a href={'mailto:?subject='+encodeURIComponent(tr("Quote")+' '+refLabel(quote.id))+'&body='+encodeURIComponent(summary)}>{tr("Send by email")}</a>
         {copied&&<small role="status">{tr("Quote copied.")}</small>}
