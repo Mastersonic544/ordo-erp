@@ -134,11 +134,13 @@ struct Line {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Basket {
     id: String,
     lines: Vec<Line>,
     customer: Option<String>,
+    customer_id: Option<String>,
+    customer_phone: Option<String>,
     method: Option<String>,
     received: Option<u64>,
 }
@@ -185,6 +187,8 @@ fn load_basket(
                 version: draft.version,
             }],
             customer: None,
+            customer_id: None,
+            customer_phone: None,
             method: draft.method,
             received: draft.received,
         }))
@@ -217,9 +221,23 @@ fn basket_total(basket: &Basket) -> Result<u64, String> {
     {
         return Err("Customer name is too long.".into());
     }
+    if basket
+        .customer_id
+        .as_deref()
+        .is_some_and(|id| !valid_key(id))
+        || basket
+            .customer_phone
+            .as_ref()
+            .is_some_and(|phone| phone.encode_utf16().count() > 40)
+    {
+        return Err("Invalid customer details.".into());
+    }
     match (basket.method.as_deref(), basket.received) {
         (None, None) | (Some("unpaid"), Some(0)) => Ok(total),
         (Some("cash"), Some(received)) if (total..=100_000_000_000).contains(&received) => {
+            Ok(total)
+        }
+        (Some("deposit"), Some(received)) if received < total && basket.customer_id.is_some() => {
             Ok(total)
         }
         _ => Err("Invalid payment amount.".into()),

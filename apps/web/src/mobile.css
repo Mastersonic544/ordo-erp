@@ -60,6 +60,12 @@
 .dashboard-chart-key{display:flex;flex-wrap:wrap;gap:6px 14px;margin:0;padding:0;list-style:none;font-size:12px}
 .dashboard-chart-key li{display:flex;align-items:center;gap:5px}
 .dashboard-chart-key li>span{border-radius:2px;width:9px;height:9px;flex:none}
+.customer-payment-split{height:14px;border-radius:6px;overflow:hidden;background:#f4c58c}
+.customer-payment-split span{height:100%;display:block;background:#087e6c}
+@media(max-width:759px){
+  .phone nav.advanced-navigation{grid-template-columns:repeat(7,minmax(0,1fr))}
+  .phone nav.advanced-navigation button{font-size:clamp(8px,2.55vw,12px);padding-inline:1px}
+}
 .dashboard-hour-labels{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:3px}
 .dashboard-hour-labels small{font-size:10px;white-space:nowrap}
 .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

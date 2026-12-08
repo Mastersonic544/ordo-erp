@@ -17,6 +17,13 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
   const [vatChoice,setVatChoice]=useState(()=>configuredVat===undefined?'':configuredVat===0?'0':
     tunisiaVatRates.some(rate=>rate*100===configuredVat)?String(configuredVat/100):'custom');
   const {bid,business}=session;
+  const [supplier,setSupplier]=useState(item?undefined:'');
+  useEffect(()=>{
+    if(!item)return;
+    return onSnapshot(storeDoc(db,bid,'productPrivate',item.id),snapshot=>{
+      setSupplier(snapshot.data()?.supplier??'');
+    });
+  },[bid,item?.id]);
   const [staff,setStaff]=useState<Cashier[]>();
   const selected=staff?.find(cashier=>cashier.id===staffId);
   useEffect(()=>{
@@ -39,6 +46,7 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
   const locationField=(initial=initialStore)=> <label>{tr("Store")}<select name="store" defaultValue={initial}>{locations.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>;
   async function addItem(data:FormData) {
     const field=(name:string)=>value(data,name);
+    const supply=field('supplier');
     const rate=field('vatChoice');
     if(!rate&&!item)throw Error('Choose a TVA rate.');
     const vat=rate?{vatRateBps:parseVatRate(rate==='custom'?field('customVat'):rate)}:{};
@@ -50,6 +58,7 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
         const latest=(await t.get(ref)).data();
         if(latest?.version!==item.version)throw Error('The item changed. Reopen it and try again.');
         t.update(ref,{name,category:field('category'),price,...vat,active:data.get('active')==='on',version:item.version+1});
+        t.set(storeDoc(db,bid,'productPrivate',item.id),{supplier:supply});
       });
       return 'Item updated.';
     }
@@ -66,6 +75,7 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
       throw Error('An item already uses this barcode.');
     if(barcode)batch.set(storeDoc(db,bid,'barcodes',barcode.toLowerCase()),{product:id});
     batch.set(product,{name,sku,barcode,category:field('category'),unit:'each',price,...vat,active:true,version:1});
+    if(supply)batch.set(storeDoc(db,bid,'productPrivate',id),{supplier:supply});
     const store=field('store');
     const unitCost=parseUnitCost(field('unitCost'),business.exponent);
     if(unitCost===undefined)throw Error('Enter the purchase price per unit.');
@@ -169,6 +179,7 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
       <label>{tr("Item name")}<input name="name" maxLength={120} defaultValue={item?.name} required/></label>
       <div className="form-fields">
         <label>{tr("Category")}<input name="category" maxLength={80} defaultValue={item?.category}/></label>
+        <label>{tr("Supplier name")}<input name="supplier" maxLength={120} key={supplier===undefined?'loading':'supplier'} defaultValue={supplier} disabled={supplier===undefined}/></label>
         {!item&&<label>{tr("Barcode")}<input name="barcode" maxLength={80}/></label>}
       </div>
       <div className="form-fields">
@@ -187,7 +198,7 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
         <p className="quiet">{tr("Exclude only the supplier TVA your business can recover.")}</p>
       </div>}
       {item?<label className="row"><input type="checkbox" name="active" defaultChecked={item.active}/> {tr("Active item (uncheck to archive)")}</label>:<>{locationField()}<div className="form-fields"><label>{tr("Opening quantity")}<input name="quantity" type="number" min="0" max="1000000" step="1" defaultValue="0" required/></label><label>{tr("Low-stock threshold")}<input name="threshold" type="number" min="0" max="1000000" step="1" defaultValue="2" required/></label></div></>}
-      <button className="primary" disabled={!online||task.busy}>{item?tr("Save item"):tr("Add item")}</button>
+      <button className="primary" disabled={!online||task.busy||supplier===undefined}>{item?tr("Save item"):tr("Add item")}</button>
     </form>:<>
       <section className="panel stack"><h2>{tr("Stores")}</h2><div className="lines">{locations.map(location=><button className="list-button" key={location.id} onClick={()=>onStore?.(location.id)}><strong>{location.name}</strong><span className="quiet">{tr("Overview")}</span></button>)}</div></section>
       <form className="panel stack" onSubmit={e=>submit(e,async data=>{

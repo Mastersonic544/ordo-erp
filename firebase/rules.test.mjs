@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertFails } from '@firebase/rules-unit-testing';
 import { collection, doc, getDoc, setDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp, Timestamp, getDocs } from 'firebase/firestore';
-import { checkout, propose, redeem, countStock, items, sellBasket, collectCash, stockDoc, reportProfit } from '../packages/contracts/model.ts';
+import { checkout, propose, redeem, countStock, items, sellBasket, collectCash, stockDoc, reportProfit, paidAmount } from '../packages/contracts/model.ts';
+import { saveCustomer } from '../packages/contracts/customers.ts';
+import { saveQuote } from '../packages/contracts/quotes.ts';
 
 let env, owner, cashier, second;
 const tenant = 'atlas';
@@ -219,4 +221,46 @@ test('checkout snapshots TVA, protects the original rate, and rejects a forged t
     {id:'custom-tva',lines:[{product:id,quantity:1,price:11900,version:2}],customer:'Test'},'unpaid',0);
   assert.equal(next.lines[0].vatRateBps,1725);
   assert.equal(next.lines[0].vatAmount,1751);
+});
+
+test('advanced checkout requires registered customers, records exact deposits and separates quotes from stock', async () => {
+  await updateDoc(doc(owner,'businesses',tenant),{name:'Gift Shop',advanced:true,receiptWidth:'58'});
+  await assertFails(updateDoc(doc(second,'businesses',tenant),{advanced:false}));
+  const branch='branch';
+  const customer=await saveCustomer(second,tenant,branch,'Order Customer',{phone:'12345678',address:'',notes:''});
+  await assert.rejects(saveCustomer(second,tenant,branch,' order customer '),/already in use/);
+  await assertFails(getDoc(ref(second,'customerDetails',customer.id)));
+  assert.equal((await data('customerDetails',customer.id)).phone,'12345678');
+  const renamed=await saveCustomer(owner,tenant,branch,'Order Customer 2',{phone:'12345678',address:'Tunis',notes:''},customer);
+  assert.equal(renamed.id,customer.id);
+  const product='sku_BOOK';
+  const lines=[];
+  for(const id of ['sku_CARD','sku_BAG','sku_WRAP',product]){
+    const item=await data('products',id);
+    const stockRef=stockDoc(owner,tenant,branch,id);
+    const stock=(await getDoc(stockRef)).data();
+    await countStock(owner,tenant,'owner',{id,...stock},10,'Advanced checkout test','advanced-'+id,branch);
+    lines.push({product:id,quantity:1,price:item.price,version:item.version});
+  }
+  const total=lines.reduce((sum,line)=>sum+line.price,0);
+  const stock=stockDoc(second,tenant,branch,product);
+  await assertFails(sellBasket(second,tenant,'cashier2','02',branch,'TND',{id:'anonymous-advance',lines},'cash',total));
+  const basket={id:'advanced-deposit',lines,customer:renamed.name,customerId:renamed.id,customerPhone:'12345678'};
+  const quote=await saveQuote(second,tenant,'cashier2',branch,'TND',{...basket,id:'advanced-quote'},0);
+  assert.equal(quote.total,total);
+  assert.equal(quote.proposedDeposit,0);
+  assert.equal((await getDoc(stock)).data().quantity,10);
+  const sale=await sellBasket(second,tenant,'cashier2','02',branch,'TND',basket,'deposit',1000);
+  assert.equal((await data('payments',sale.id)).amount,1000);
+  assert.equal(paidAmount(sale,[]),1000);
+  assert.equal((await getDoc(stock)).data().quantity,9);
+  await collectCash(second,tenant,sale,'cashier2');
+  await collectCash(second,tenant,sale,'cashier2');
+  const settlement={id:sale.id+'_balance',...await data('payments',sale.id+'_balance')};
+  assert.equal(settlement.amount,total-1000);
+  assert.equal(paidAmount(sale,[settlement]),total);
+  const zero=await sellBasket(second,tenant,'cashier2','02',branch,'TND',{...basket,id:'zero-deposit'},'deposit',0);
+  assert.equal(await data('payments',zero.id),undefined);
+  await setDoc(ref(owner,'productPrivate',product),{supplier:'Example supplier'});
+  await assertFails(getDoc(ref(second,'productPrivate',product)));
 });

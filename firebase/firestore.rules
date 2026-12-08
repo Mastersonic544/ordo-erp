@@ -40,6 +40,14 @@ service cloud.firestore {
         return !exists(doc) && existsAfter(doc);
       }
       allow get: if active();
+      allow update: if owner()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','receiptLogo','receiptWidth','advanced'])
+        && request.resource.data.name is string && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 100
+        && request.resource.data.get('receiptLogo','') is string
+        && request.resource.data.get('receiptLogo','').size() <= 140000
+        && (request.resource.data.get('receiptLogo','') == '' || request.resource.data.receiptLogo.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$'))
+        && request.resource.data.get('receiptWidth','a4') in ['a4','58','80']
+        && request.resource.data.get('advanced',false) is bool;
       match /members/{uid} {
         allow get: if request.auth != null && (request.auth.uid == uid || owner());
         allow list: if owner();
@@ -59,6 +67,41 @@ service cloud.firestore {
           && request.resource.data.expiresAt is timestamp && request.resource.data.expiresAt > request.time
           && request.resource.data.expiresAt <= request.time + duration.value(45,'s')
           && (resource == null || resource.data.expiresAt <= request.time);
+      }
+      function canUseCustomer(store) { return owner() || (operator() && location() == store); }
+      function customerName(name) {
+        return name is string && name.size() >= 1 && name.size() <= 120 && name.matches('^[^/ ](.*[^/ ])?$')
+          && !name.matches('.*/.*') && !(name in ['.','..']);
+      }
+      function customerReservation(name) { return path('customerNameKeys',name.lower()); }
+      match /customers/{cid} {
+        allow get, list: if canUseCustomer(resource.data.store);
+        allow create, update: if operator() && id(cid)
+          && request.resource.data.keys().hasOnly(['name','store'])
+          && customerName(request.resource.data.name) && id(request.resource.data.store)
+          && canUseCustomer(request.resource.data.store)
+          && (resource == null || (owner() && resource.data.store == request.resource.data.store))
+          && getAfter(customerReservation(request.resource.data.name)).data.customer == cid
+          && (resource == null || resource.data.name.lower() == request.resource.data.name.lower()
+            || !existsAfter(customerReservation(resource.data.name)));
+      }
+      match /customerNameKeys/{key} {
+        allow get: if operator() && (resource == null || canUseCustomer(resource.data.store));
+        allow create: if operator() && request.resource.data.keys().hasOnly(['customer','store'])
+          && id(request.resource.data.customer) && canUseCustomer(request.resource.data.store)
+          && getAfter(path('customers',request.resource.data.customer)).data.name.lower() == key
+          && getAfter(path('customers',request.resource.data.customer)).data.store == request.resource.data.store;
+        allow delete: if owner() && getAfter(path('customers',resource.data.customer)).data.name.lower() != key;
+      }
+      match /customerDetails/{cid} {
+        allow get: if owner();
+        allow create, update: if operator() && id(cid)
+          && (owner() || (newInBatch(path('customers',cid)) && canUseCustomer(getAfter(path('customers',cid)).data.store)))
+          && existsAfter(path('customers',cid))
+          && request.resource.data.keys().hasOnly(['phone','address','notes'])
+          && request.resource.data.phone is string && request.resource.data.phone.size() <= 40
+          && request.resource.data.address is string && request.resource.data.address.size() <= 300
+          && request.resource.data.notes is string && request.resource.data.notes.size() <= 500;
       }
       match /products/{pid} {
         allow get, list: if active();
@@ -123,6 +166,9 @@ service cloud.firestore {
       }
       match /productPrivate/{pid} {
         allow get, list: if owner();
+        allow create, update: if owner() && id(pid) && existsAfter(path('products',pid))
+          && request.resource.data.keys().hasOnly(['supplier']) && request.resource.data.supplier is string
+          && request.resource.data.supplier.size() <= 120;
       }
       match /stocks/{pid} {
         allow get, list: if owner() || (operator() && location() == 'main');
@@ -194,13 +240,14 @@ service cloud.firestore {
         let sale = request.resource.data;
         let lines = sale.lines;
         let payment = path('payments', sid);
-        return sale.keys().hasOnly(['actor','register','store','product','name','quantity','price','productVersion','low','lines','customer','total','currency','method','received','createdAt'])
+        return sale.keys().hasOnly(['actor','register','store','product','name','quantity','price','productVersion','low','lines','customer','customerId','customerPhone','total','currency','method','received','createdAt'])
           && lines is list && lines.size() >= 1 && lines.size() <= 4
           && sale.actor == request.auth.uid && sale.register == member().register && (owner() || sale.store == location())
           && sale.currency == get(/databases/$(db)/documents/businesses/$(bid)).data.currency
           && sale.product == lines[0].product && sale.name == lines[0].name && sale.quantity == lines[0].quantity
           && sale.price == lines[0].price && sale.productVersion == lines[0].productVersion
           && sale.customer is string && sale.customer.size() <= 120 && (sale.method == 'cash' || sale.customer.size() > 0)
+          && checkoutCustomer(sale)
           && sale.low == (lineLow(lines,0) || lineLow(lines,1) || lineLow(lines,2) || lineLow(lines,3))
           && sale.total == lineTotal(lines,0) + lineTotal(lines,1) + lineTotal(lines,2) + lineTotal(lines,3)
           && timestamp(sale.createdAt) && hasBasketStock(sale,sid,0)
@@ -209,7 +256,20 @@ service cloud.firestore {
           && (lines.size() < 4 || hasBasketStock(sale,sid,3))
           && ((sale.method == 'unpaid' && sale.received == 0 && !existsAfter(payment))
             || (sale.method == 'cash' && sale.received is int && sale.received >= sale.total
-              && sale.received <= 100000000000 && newInBatch(payment)));
+              && sale.received <= 100000000000 && newInBatch(payment))
+            || (sale.method == 'deposit' && ('customerId' in sale) && sale.received is int
+              && sale.received >= 0 && sale.received < sale.total
+              && (sale.received == 0 ? !existsAfter(payment) : newInBatch(payment))));
+      }
+      function advancedMode() {
+        return get(/databases/$(db)/documents/businesses/$(bid)).data.get('advanced',false) == true;
+      }
+      function checkoutCustomer(sale) {
+        let cid = sale.get('customerId','');
+        return cid == '' ? !advancedMode() && !('customerPhone' in sale)
+          : id(cid) && sale.customerPhone is string && sale.customerPhone.size() <= 40
+            && get(path('customers',cid)).data.name == sale.customer
+            && (owner() || get(path('customers',cid)).data.store == sale.store);
       }
       function validSale(sid) {
         let sale = request.resource.data;
@@ -219,6 +279,7 @@ service cloud.firestore {
         let after = getAfter(stockPath).data;
         let payment = path('payments', sid);
         return sale.keys().hasOnly(['actor','register','product','name','quantity','price','total','currency','productVersion','method','received','low','createdAt'])
+          && !advancedMode()
           && sale.actor == request.auth.uid && sale.register == member().register && id(sale.product)
           && product.active == true && sale.name == product.name && sale.price == product.price
           && product.price is int && product.price >= 1 && product.price <= 100000000
@@ -233,6 +294,30 @@ service cloud.firestore {
           && ((sale.method == 'unpaid' && sale.received == 0 && !existsAfter(payment))
             || (sale.method == 'cash' && sale.received is int && sale.received >= sale.total
               && sale.received <= 100000000000 && newInBatch(payment)));
+      }
+      match /quotes/{qid} {
+        allow get: if owner() || (operator() && (resource == null || resource.data.actor == request.auth.uid));
+        allow list: if owner() || own(resource.data);
+        allow create: if operator() && advancedMode() && id(qid) && validQuote();
+      }
+      function quoteLine(line) {
+        let product = get(path('products',line.product)).data;
+        return line.keys().hasOnly(['product','name','quantity','price','productVersion'])
+          && id(line.product) && line.name == product.name && line.price == product.price
+          && line.productVersion == product.version && product.active
+          && line.price is int && line.price > 0 && line.quantity is int && line.quantity >= 1 && line.quantity <= 999;
+      }
+      function validQuote() {
+        let q = request.resource.data;
+        let lines = q.lines;
+        return q.keys().hasOnly(['actor','store','customer','customerId','customerPhone','currency','lines','total','proposedDeposit','createdAt'])
+          && q.actor == request.auth.uid && (owner() || q.store == location())
+          && q.currency == get(/databases/$(db)/documents/businesses/$(bid)).data.currency
+          && id(q.customerId) && checkoutCustomer(q) && timestamp(q.createdAt)
+          && lines is list && lines.size() >= 1 && lines.size() <= 4 && quoteLine(lines[0])
+          && (lines.size() < 2 || quoteLine(lines[1])) && (lines.size() < 3 || quoteLine(lines[2])) && (lines.size() < 4 || quoteLine(lines[3]))
+          && q.total == lineTotal(lines,0)+lineTotal(lines,1)+lineTotal(lines,2)+lineTotal(lines,3)
+          && q.proposedDeposit is int && q.proposedDeposit >= 0 && q.proposedDeposit <= q.total;
       }
       match /stockCounts/{cid} {
         allow get, list: if owner();
@@ -261,13 +346,18 @@ service cloud.firestore {
       }
       function validPayment(sid) {
         let data = request.resource.data;
-        let salePath = path('sales', sid);
+        let saleId = data.get('saleId',sid);
+        let salePath = path('sales', saleId);
         let sale = getAfter(salePath).data;
-        return data.keys().hasOnly(['actor','amount','method','createdAt','approval','recordedBy'])
+        return data.keys().hasOnly(['actor','amount','method','createdAt','approval','recordedBy','saleId'])
           && (data.actor == request.auth.uid || (owner() && data.approval == '')) && sale.actor == data.actor
-          && data.amount == sale.total && data.method == 'cash' && timestamp(data.createdAt)
-          && ((data.approval == '' && sale.method == 'cash' && !data.keys().hasAny(['recordedBy']) && newInBatch(salePath))
-            || (data.approval == '' && sale.method == 'unpaid' && exists(salePath) && data.recordedBy == request.auth.uid));
+          && data.amount is int && data.amount > 0 && data.method == 'cash' && timestamp(data.createdAt) && data.approval == ''
+          && (('saleId' in data) ? id(saleId) && sid == saleId+'_balance' && sale.method == 'deposit'
+              && data.amount == sale.total-sale.received && exists(salePath) && data.recordedBy == request.auth.uid
+              && (owner() || location() == sale.store)
+            : ((sale.method == 'cash' || sale.method == 'deposit') && data.amount == (sale.method == 'deposit' ? sale.received : sale.total)
+                && !('recordedBy' in data) && newInBatch(salePath))
+              || (sale.method == 'unpaid' && data.amount == sale.total && exists(salePath) && data.recordedBy == request.auth.uid));
       }
       match /approvalRequests/{rid} {
         allow get, list: if owner() || own(resource.data);

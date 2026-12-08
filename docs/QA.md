@@ -1,5 +1,11 @@
 # ORDO QA
 
+## Business branding, customer deposits and devis
+
+- In the local in-app browser, enabled Advanced mode, created a customer with a phone number, saved a zero-deposit quote, and downloaded its PDF. The same customer appeared in checkout search. A TND 12.000 sale recorded TND 5.000 paid and TND 7.000 due. The receipt and Central Store customer dashboard showed the same outstanding balance.
+- Uploaded a logo and selected 58 mm paper in the local demo. The receipt displayed the logo, business name and balance and used the narrow-layout setting. The original demo branding and settings were restored after the check. Physical 58 mm and 80 mm output remains untested because the Windows host only has virtual printers.
+- Ten Firestore test groups passed, including duplicate customer names, owner-only private profile and supplier data, four-line deposits, zero deposits, exact balance collection and quote creation without changing stock. TypeScript, web, Rust and Android build checks passed.
+
 ## Item entry and TVA
 
 - In the local web demo, added an item without a merchant-entered SKU, verified the required TND purchase price, set 19% TVA on the item, and finalized checkout. The receipt showed 12.000 TND TTC, 10.084 TND HT and 1.916 TND TVA. The owner sales accounting page showed the same recorded tax and counted historic lines with no rate separately.

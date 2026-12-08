@@ -48,7 +48,8 @@ internal suspend fun Store.dailySummary(day: LocalDate, zone: ZoneId, monthly: B
     val receiptStores = allReceipts.associate { it.id to it.text("store").ifEmpty{"main"} }
     val cashCollected = payments.await().map { payment -> async {
         if(storeId==null) payment.num("amount") else {
-            val saleStore=receiptStores[payment.id] ?: ref("sales",payment.id).get(Source.SERVER).await().text("store").ifEmpty{"main"}
+            val receiptId=payment.text("saleId").ifEmpty{payment.id}
+            val saleStore=receiptStores[receiptId] ?: ref("sales",receiptId).get(Source.SERVER).await().text("store").ifEmpty{"main"}
             if(saleStore==storeId) payment.num("amount") else 0L
         }
     }}.sumOf { it.await() }

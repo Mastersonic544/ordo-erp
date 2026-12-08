@@ -8,6 +8,8 @@ import mark from '../../assets/brand/ordo-mark.png?inline';
 export const firebase = app();
 export const {auth,db} = firebase;
 const paths:Record<string,string> = {
+  customers:'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 3a4 4 0 1 0 0 8 4 4 0 1 0 0-8',
+  quote:'M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6',
   stores:'M3 10h18 M5 10v10h14V10 M3 10l2-6h14l2 6 M10 20v-6h4v6',
   home:'M3 10l9-7 9 7v10H3z M9 20v-6h6v6', stock:'M3 7l9-4 9 4v10l-9 4-9-4z M3 7l9 4 9-4 M12 11v10',
   approvals:'M5 3h14v18H5z M8 12l3 3 5-6', more:'M5 12h.01 M12 12h.01 M19 12h.01',

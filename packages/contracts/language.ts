@@ -170,6 +170,55 @@ Store added.|Magasin ajouté.
 Enter the store name.|Saisissez le nom du magasin.
 Add cashier|Ajouter un caissier
 Cashier access|Accès des caissiers
+Business and receipts|Entreprise et reçus
+Business name|Nom de l’entreprise
+Receipt logo|Logo du reçu
+Receipt picture|Image du reçu
+Remove picture|Retirer l’image
+Receipt paper|Papier du reçu
+Standard paper|Papier standard
+Advanced mode|Mode avancé
+Save settings|Enregistrer les paramètres
+Business settings saved.|Paramètres enregistrés.
+Supplier name|Nom du fournisseur
+Customer name (required)|Nom du client (obligatoire)
+Customer name (optional)|Nom du client (facultatif)
+Phone (optional)|Téléphone (facultatif)
+Matching customers|Clients correspondants
+Amount paid or proposed deposit|Montant payé ou acompte proposé
+Create quote|Créer un devis
+Quotes|Devis
+Quote|Devis
+All quotes|Tous les devis
+Proposed deposit|Acompte proposé
+Quote only. No payment recorded.|Devis uniquement. Aucun paiement enregistré.
+Save PDF|Enregistrer le PDF
+Share quote|Partager le devis
+Send by email|Envoyer par e-mail
+Quote copied.|Devis copié.
+No quotes yet.|Aucun devis pour le moment.
+Partially paid|Payé en partie
+Amount paid|Montant payé
+Balance due|Solde restant
+Record remaining balance|Encaisser le solde restant
+Customers|Clients
+Add customer|Ajouter un client
+All customers|Tous les clients
+Customer profile|Profil client
+Customer name|Nom du client
+Phone|Téléphone
+Address|Adresse
+Notes|Notes
+Customer saved.|Client enregistré.
+Save customer|Enregistrer le client
+Loading customer…|Chargement du client…
+Customer receipts|Reçus du client
+Customer sales|Ventes aux clients
+Customer payment split|Répartition des paiements clients
+Outstanding balances|Soldes impayés
+No outstanding balances.|Aucun solde impayé.
+Search customers|Rechercher un client
+That customer name is already in use. Add a distinguishing name or number.|Ce nom de client est déjà utilisé. Ajoutez un autre nom ou un numéro distinctif.
 Cashier details|Détails du caissier
 Cashier name|Nom du caissier
 Save cashier|Enregistrer le caissier
