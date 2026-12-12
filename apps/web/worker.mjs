@@ -50,7 +50,7 @@ async function androidNotification(env,registration,validateOnly=false){
   const token=await accountToken(env.PUSH_FCM_CREDENTIAL);
   return send('https://fcm.googleapis.com/v1/projects/'+env.FIREBASE_PROJECT_ID+'/messages:send',{
     validate_only:validateOnly,
-    message:{token:registration,data:{destination:'history'},android:{priority:'high',ttl:'300s',collapse_key:'ordo-activity'}},
+    message:{token:registration,data:{destination:'inbox'},android:{priority:'high',ttl:'300s',collapse_key:'ordo-activity'}},
   },token);
 }
 

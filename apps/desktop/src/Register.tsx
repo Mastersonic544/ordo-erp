@@ -2,11 +2,12 @@ import { language,setLanguage,tr } from '../../../packages/contracts/language';
 import { Fragment,useEffect,useRef,useState } from 'react';
 import { invoke,isTauri } from '@tauri-apps/api/core';
 import { signOut } from 'firebase/auth';
-import { canDo,collectCash,maxBasketLines,money,paidAmount,parseMoney,receiptVat,saleLines,sellBasket,type Basket,type Product,type Sale,type SaleMethod } from '../../../packages/contracts/model';
+import { canDo,collectCash,maxBasketLines,money,paidAmount,parseMoney,paymentChannels,paymentRevisions,receiptVat,saleLines,sellBasket,type Basket,type Payment,type PaymentChannel,type Product,type Sale,type SaleMethod } from '../../../packages/contracts/model';
 import { auth,db,Icon,Logo,Connectivity,useFeed,useTask,refLabel,time,type Session } from '../../../packages/contracts/ui';
 import { cleanCustomerName,saveCustomer,watchCustomers,type Customer } from '../../../packages/contracts/customers';
 import { saveQuote,type Quote } from '../../../packages/contracts/quotes';
 import { Quotes } from './Quotes';
+import { BalancePayment } from './BalancePayment';
 import './register.css';
 
 type Draft = Basket & {method?:SaleMethod; received?:number};
@@ -36,7 +37,9 @@ export function Register({session,embedded=false}:{session:Session;embedded?:boo
   const [query,setQuery]=useState(''),[category,setCategory]=useState('');
   const [draft,setDraft]=useState<Draft|null>(null),[ready,setReady]=useState(false);
   const [method,setMethod]=useState<'cash'|'unpaid'>('cash'),[received,setReceived]=useState('');
+  const [channel,setChannel]=useState<PaymentChannel>('cash');
   const [selected,setSelected]=useState(''),[last,setLast]=useState<Sale>();
+  const [receiptVersion,setReceiptVersion]=useState<string>();
   const search=useRef<HTMLInputElement>(null),finalizeButton=useRef<HTMLButtonElement>(null);
   const task=useTask();
   const lines=draft?.lines??[];
@@ -143,8 +146,10 @@ export function Register({session,embedded=false}:{session:Session;embedded?:boo
       effectiveMethod==='cash'?parseMoney(received,business.exponent):0);
     const saleMethod=draft.method??(business.advanced?(amount>=total?'cash':'deposit'):effectiveMethod);
     if(saleMethod==='cash'&&amount<total)throw Error('Cash received must cover the total.');
+    const paymentChannel=draft.method?draft.channel:business.advanced&&channel!=='cash'&&amount>0?channel:undefined;
+    if(paymentChannel&&paymentChannel!=='cash'&&amount>total)throw Error('The payment exceeds the current balance.');
     const basket=business.advanced&&!draft.method?await linkCustomer(draft):draft;
-    const pending={...basket,customer:basket.customer?.trim()??'',method:saleMethod,received:amount};
+    const pending={...basket,customer:basket.customer?.trim()??'',method:saleMethod,received:amount,channel:paymentChannel};
     await persist(pending);
     try{
       const sale=await sellBasket(db,bid,user.uid,member.register,store,business.currency,pending,saleMethod,amount);
@@ -176,8 +181,11 @@ export function Register({session,embedded=false}:{session:Session;embedded?:boo
     const saved=await saveQuote(db,bid,user.uid,store,business.currency,linked,amount);
     await persist(null);setReceived('');setLast(undefined);setLastQuote(saved);setView('quotes');
   }
-  function openHistory(id=''){setView('history');setSelected(id);task.clear();}
+  function openHistory(id=''){setView('history');setSelected(id);setReceiptVersion(undefined);task.clear();}
   const shown=view==='quotes'?undefined:receipt??last;
+  const versions=receipt?paymentRevisions(receipt,feed.payments):[];
+  const revision=receiptVersion==='original'?undefined:versions.find(row=>row.id===receiptVersion)??versions[0];
+  const printablePaid=shown?(receiptVersion==='original'?(shown.method==='unpaid'?0:Math.min(shown.total,shown.received)):revision?.cumulative??receivedFor(shown)):0;
   let change:number|undefined;
   if(effectiveMethod==='cash'&&(draft?.received!=null||received))try{
     change=Math.max(0,(draft?.received??parseMoney(received,business.exponent))-total);
@@ -275,7 +283,10 @@ export function Register({session,embedded=false}:{session:Session;embedded?:boo
             {!draft.customerId&&!draft.method&&matches.length>0&&<ul className="customer-matches" aria-label={tr("Matching customers")}>{matches.map(customer=><li key={customer.id}>
               <button type="button" onClick={()=>setDraft({...draft,customer:customer.name,customerId:customer.id})}>{customer.name}</button>
             </li>)}</ul>}
-            <label>{tr("Phone (optional)")}<input type="tel" maxLength={40} value={draft.customerPhone??''} disabled={!!draft.method||task.busy} onChange={e=>setDraft({...draft,customerPhone:e.target.value})}/></label>
+            <label>{tr("Payment method")}<select value={draft.method?draft.channel??'cash':channel} disabled={!!draft.method||task.busy}
+              onChange={e=>setChannel(e.target.value as PaymentChannel)}>
+              {Object.entries(paymentChannels).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+            </select></label>
           </>}
           {(business.advanced||effectiveMethod==='cash')&&<><label>{tr(business.advanced?"Amount paid or proposed deposit":"Cash received")}<input inputMode="decimal" placeholder={(0).toFixed(business.exponent)} disabled={!!draft?.method||task.busy} value={draft?.received==null?received:(draft.received/10**business.exponent).toFixed(business.exponent)} onChange={e=>setReceived(e.target.value)}/></label>
           {!business.advanced&&<div className="row between"><span>{tr("Change")}</span><strong>{change===undefined?'—':moneyOf(change)}</strong></div>}</>}
@@ -289,18 +300,19 @@ export function Register({session,embedded=false}:{session:Session;embedded?:boo
         </section></div>
       </>:<section className="workspace stack"><h1>{tr("Receipts")}</h1>{receipt?
         <div className="panel stack"><button className="flat row" onClick={()=>openHistory()}><Icon name="back"/> {tr("All receipts")}</button>
-          <Receipt sale={receipt} amountPaid={receivedFor(receipt)} session={session} storeName={feed.stores.find(s=>s.id===receipt.store)?.name??business.storeName}/>
+          <Receipt sale={receipt} amountPaid={printablePaid} revision={revision} session={session} storeName={feed.stores.find(s=>s.id===receipt.store)?.name??business.storeName}/>
           <div className="row wrap"><button onClick={printReceipt}>{tr("Print receipt")}</button>
-          {allowSales&&receivedFor(receipt)<receipt.total&&<button className="primary" disabled={!online||task.busy} onClick={()=>{
+          {allowSales&&!business.advanced&&!versions.length&&receivedFor(receipt)<receipt.total&&<button className="primary" disabled={!online||task.busy} onClick={()=>{
             if(window.confirm('Record '+moneyOf(receipt.total-receivedFor(receipt))+' in cash for this receipt?'))void task.run(()=>collectCash(db,bid,receipt,user.uid));
           }}>{tr("Record cash payment")}</button>}</div>
+          {(business.advanced||versions.length>0)&&allowSales&&<BalancePayment key={receipt.id} session={session} sale={receipt} paid={receivedFor(receipt)} online={online} versions={versions} selected={receiptVersion} onSelect={setReceiptVersion}/>}
         </div>:<div className="panel lines">{feed.sales.length?feed.sales.map(s=><button className="list-button" key={s.id} onClick={()=>openHistory(s.id)}>
           <span>{s.customer||s.name}<br/><small>{refLabel(s.id)} · {time(s.createdAt,business)} · {tr(receivedFor(s)>=s.total?"Paid":receivedFor(s)>0?"Partially paid":"Unpaid")}</small></span><strong>{moneyOf(s.total)}</strong></button>):<p className="empty">{tr("No receipts yet.")}</p>}</div>}</section>}
-      {shown&&<div className="receipt"><Receipt sale={shown} amountPaid={receivedFor(shown)} session={session} storeName={feed.stores.find(s=>s.id===shown.store)?.name??business.storeName}/></div>}
+      {shown&&<div className="receipt"><Receipt sale={shown} amountPaid={printablePaid} revision={revision} session={session} storeName={feed.stores.find(s=>s.id===shown.store)?.name??business.storeName}/></div>}
     </Content></div>;
 }
 
-export function Receipt({sale,amountPaid,session,storeName}:{sale:Sale;amountPaid:number;session:Session;storeName:string}){
+export function Receipt({sale,amountPaid,revision,session,storeName}:{sale:Sale;amountPaid:number;revision?:Payment;session:Session;storeName:string}){
   const b=session.business;
   const tax=receiptVat(sale);
   const byRate=new Map<number,number>();
@@ -308,15 +320,17 @@ export function Receipt({sale,amountPaid,session,storeName}:{sale:Sale;amountPai
     const rate=line.vatRateBps??0;
     byRate.set(rate,(byRate.get(rate)??0)+(line.vatAmount??0));
   }
-  return <article className="stack purchase-receipt" data-paper={b.receiptWidth??'a4'}><div>{b.receiptLogo&&<img className="receipt-logo" src={b.receiptLogo} alt=""/>}<h2>{b.name}</h2><p>{storeName} · Register {sale.register}</p><p>{tr("Receipt")} {refLabel(sale.id)} · {time(sale.createdAt,b)}</p>{sale.customer&&<p>{tr("Customer")} {sale.customer}{sale.customerPhone?' · '+sale.customerPhone:''}</p>}</div>
+  return <article className="stack purchase-receipt" data-paper={b.receiptWidth??'a4'}><div>{b.receiptLogo&&<img className="receipt-logo" src={b.receiptLogo} alt=""/>}<h2>{b.name}</h2><p>{storeName} · Register {sale.register}</p><p>{tr("Receipt")} {refLabel(sale.id)}{revision&&'-'+revision.sequence} · {time(revision?.createdAt??sale.createdAt,b)}</p>{sale.customer&&<p>{tr("Customer")} {sale.customer}{sale.customerPhone?' · '+sale.customerPhone:''}</p>}</div>
     <table className="table"><thead><tr><th>{tr("Item")}</th><th className="number">{tr("Qty")}</th><th className="number">{tr("Unit price")}</th><th className="number">{tr("Amount")}</th></tr></thead>
     <tbody>{saleLines(sale).map(line=><tr key={line.product}><td>{line.name}</td><td className="number">{line.quantity}</td><td className="number">{money(line.price,b)}</td><td className="number">{money(line.price*line.quantity,b)}</td></tr>)}</tbody></table>
     <dl className="detail">{tax&&<><dt>{tr("Subtotal (HT)")}</dt><dd>{money(tax.net,b)}</dd>
     {[...byRate].sort(([a],[b])=>a-b).map(([rate,amount])=><Fragment key={rate}>
       <dt>{rate===0?tr("No TVA"):'TVA '+new Intl.NumberFormat(language(),{style:'percent',maximumFractionDigits:2}).format(rate/10000)}</dt><dd>{money(amount,b)}</dd>
     </Fragment>)}</>}
-    <dt>{tr(tax?"Total (TTC)":"Total")}</dt><dd><strong>{money(sale.total,b)}</strong></dd><dt>{tr("Payment")}</dt><dd>{tr(amountPaid>=sale.total?"Paid · Cash":amountPaid>0?"Partially paid":"Unpaid")}</dd>
-    {sale.method==='deposit'&&<><dt>{tr("Amount paid")}</dt><dd>{money(amountPaid,b)}</dd><dt>{tr("Balance due")}</dt><dd>{money(sale.total-amountPaid,b)}</dd></>}
-    {sale.method==='cash'&&<><dt>{tr("Cash received")}</dt><dd>{money(sale.received,b)}</dd><dt>{tr("Change")}</dt><dd>{money(sale.received-sale.total,b)}</dd></>}</dl></article>;
+    <dt>{tr(tax?"Total (TTC)":"Total")}</dt><dd><strong>{money(sale.total,b)}</strong></dd><dt>{tr("Payment")}</dt><dd>{tr(amountPaid>=sale.total?"Paid":amountPaid>0?"Partially paid":"Unpaid")}</dd>
+    {sale.method!=='cash'&&<><dt>{tr("Amount paid")}</dt><dd>{money(amountPaid,b)}</dd><dt>{tr("Balance due")}</dt><dd>{money(sale.total-amountPaid,b)}</dd></>}
+    {revision&&<><dt>{tr("Latest payment")} · {paymentChannels[revision.method]}</dt><dd>{money(revision.amount,b)}</dd>{revision.method==='cash'&&<><dt>{tr("Change")}</dt><dd>{money((revision.tendered??revision.amount)-revision.amount,b)}</dd></>}</>}
+    {sale.channel&&<><dt>{tr("Payment method")}</dt><dd>{paymentChannels[sale.channel]}</dd></>}
+    {sale.method==='cash'&&(!sale.channel||sale.channel==='cash')&&<><dt>{tr("Cash received")}</dt><dd>{money(sale.received,b)}</dd><dt>{tr("Change")}</dt><dd>{money(sale.received-sale.total,b)}</dd></>}</dl></article>;
 }
 

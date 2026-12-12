@@ -2,7 +2,7 @@ import {doc,serverTimestamp,type Firestore,type Timestamp} from 'firebase/firest
 
 export type ActivityKind='Item added'|'Item edited'|'Item archived'|'Item restored'|'Opening stock'|'Store added'|
   'Cashier added'|'Cashier details updated'|'Cashier access disabled'|'Cashier access restored'|'Cashier sign-in updated'|
-  'Customer added'|'Customer edited'|'Business settings updated';
+  'Customer added'|'Customer edited'|'Business settings updated'|'Material received'|'Production completed';
 export type Activity={id:string;actor:string;kind:ActivityKind;label:string;store:string;change:number;createdAt:Timestamp};
 export function activity(db:Firestore,bid:string,actor:string,kind:ActivityKind,label:string,store='',change=0){
   return [doc(db,'businesses',bid,'activity',crypto.randomUUID()),{actor,kind,label,store,change,createdAt:serverTimestamp()}] as const;

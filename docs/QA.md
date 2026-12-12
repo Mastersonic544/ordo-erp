@@ -84,3 +84,11 @@ These are artifact sizes. Device download size remains unmeasured. The original 
 
 The limit is one SKU per sale. Secure onboarding, invitations, product and threshold editing, persistent owner inbox preferences, owner grant revocation, audit filters/export and broader inventory operations need further implementation. History and activity are bounded views. Offline finalization and OS background push remain disabled. Real device testing, Windows and Android performance benchmarks, Firebase quota profiling and production security review remain open. See [architecture decisions](DECISIONS.md).
 
+# Advanced operations local preview
+
+- The loopback demo has Advanced mode and Manufacturing enabled. Synthetic fixtures include raw sugar and printed paper, a customer with an MF, an overdue sale, and one supplier bill.
+- Verified in Codex on desktop and at 390 px that Stock exposes the Inventory and Manufacturing tabs. Posted a batch against an existing item, then created a new finished item in a two-material batch. Checked that 1.250 kg of sugar and one unit of paper were deducted, 0.100 kg of scrap was recorded, and 230 packets appeared under Stock → Inventory.
+- Issued a synthetic November invoice and triggered the PDF download. December remains available for the user to preview and issue. FODEC and stamp duty require explicit amounts. The PDF mirrors the requested field layout using demo issuer and client records.
+- TypeScript and the web build passed. All 10 isolated Firestore tests passed, including repeat deposits, receipt version sequencing, cash change and closure. The Rust test and Android Kotlin compile passed.
+- Local review limits include three raw materials per production run and 120 source sales per issued invoice. Payment instruments are recorded when the operator enters them. A separate pending-clearance ledger and live scheduled push delivery were not verified. Cloudflare, the installed Windows register and the phone were not updated.
+

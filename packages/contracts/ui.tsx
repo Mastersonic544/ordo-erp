@@ -15,6 +15,10 @@ export function rememberedBusiness() {
   } catch {return 'atlas';}
 }
 const paths:Record<string,string> = {
+  manufacturing:'M3 21V10l6 4V9l6 4V5h4l2 16z M7 18h1 M11 18h1 M15 18h1',
+  finances:'M4 6h16v13H4z M4 10h16 M8 15h3 M15 15h2',
+  scrap:'M5 7h14 M9 7V4h6v3 M7 7l1 13h8l1-13 M10 11v5 M14 11v5',
+  plus:'M12 5v14 M5 12h14',
   customers:'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 3a4 4 0 1 0 0 8 4 4 0 1 0 0-8',
   quote:'M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6',
   stores:'M3 10h18 M5 10v10h14V10 M3 10l2-6h14l2 6 M10 20v-6h4v6',

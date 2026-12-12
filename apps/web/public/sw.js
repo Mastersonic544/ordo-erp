@@ -37,6 +37,6 @@ self.addEventListener('notificationclick',event=>{
   })());
 });
 
-self.addEventListener('push',event=>event.waitUntil(self.registration.showNotification('ORDO activity',{
-  body:'Open History to review an important change.',tag:'ordo-activity',data:{url:'/#/history'},
+self.addEventListener('push',event=>event.waitUntil(self.registration.showNotification('ORDO updates',{
+  body:'Open your inbox to review new updates.',tag:'ordo-activity',data:{url:'/#/inbox'},
 })));

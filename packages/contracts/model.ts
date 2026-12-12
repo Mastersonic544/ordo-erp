@@ -8,7 +8,7 @@ import {
   query, where, limit, orderBy, type Firestore, type Timestamp,
 } from 'firebase/firestore';
 
-export type Business = {name:string; storeName:string; currency:string; exponent:number; timezone:string; receiptLogo?:string; receiptWidth?:'a4'|'58'|'80'; advanced?:boolean};
+export type Business = {name:string; storeName:string; currency:string; exponent:number; timezone:string; receiptLogo?:string; receiptWidth?:'a4'|'58'|'80'; advanced?:boolean; manufacturing?:boolean; alertStock?:boolean; alertActivity?:boolean; alertOverdue?:boolean; alertDigest?:boolean};
 export const workerTasks=['sales','customers','quotes'] as const;
 export type WorkerTask=(typeof workerTasks)[number];
 export type Membership = {role:'owner'|'cashier'; active:boolean; register:string; store?:string; tasks?:WorkerTask[]};
@@ -17,8 +17,10 @@ export type Product = {id:string; name:string; sku:string; barcode:string; categ
 export type Stock = {id:string; costRef?:string; quantity:number; threshold:number; version:number};
 export type SaleLine = {product:string; costRef?:string; name:string; quantity:number; price:number; productVersion:number; low:boolean; vatRateBps?:number; vatAmount?:number};
 export type SaleMethod = 'cash'|'unpaid'|'deposit';
-export type Sale = {lines?:SaleLine[]; store?:string; customer?:string; customerId?:string; customerPhone?:string; id:string; actor:string; register:string; product:string; name:string; quantity:number; price:number; total:number; currency:string; productVersion:number; method:SaleMethod; received:number; low:boolean; createdAt:Timestamp};
-export type Payment = {id:string; saleId?:string; actor:string; amount:number; method:'cash'; createdAt:Timestamp; approval:string};
+export type Sale = {lines?:SaleLine[]; store?:string; customer?:string; customerId?:string; customerPhone?:string; channel?:PaymentChannel; id:string; actor:string; register:string; product:string; name:string; quantity:number; price:number; total:number; currency:string; productVersion:number; method:SaleMethod; received:number; low:boolean; createdAt:Timestamp};
+export const paymentChannels = {cash:'Espèces',cheque:'Chèque',draft:'Traite',transfer:'Virement bancaire'} as const;
+export type PaymentChannel = keyof typeof paymentChannels;
+export type Payment = {id:string; saleId?:string; actor:string; amount:number; method:PaymentChannel; createdAt:Timestamp; approval:string; sequence?:number; cumulative?:number; tendered?:number};
 export type Proposal = {id:string; actor:string; sale:string; register:string; amount:number; attempt:number; reason:string; operation:'recordCash'; expectedVersion:number; createdAt:Timestamp};
 export type Decision = {id:string; actor:string; by:string; status:'approved'|'denied'|'cancelled'; createdAt:Timestamp};
 export type Count = {store?:string; priorThreshold?:number; threshold?:number; id:string; actor:string; product:string; quantity:number; prior:number; version:number; reason:string; createdAt:Timestamp; low:boolean};
@@ -109,12 +111,42 @@ export async function checkout(db:Firestore, bid:string, actor:string, register:
 
 export const maxBasketLines = 4;
 export type BasketLine = Omit<Cart,'id'>;
-export type Basket = {id:string; lines:BasketLine[]; customer?:string; customerId?:string; customerPhone?:string};
+export type Basket = {id:string; lines:BasketLine[]; customer?:string; customerId?:string; customerPhone?:string; channel?:PaymentChannel};
 export const saleLines = (sale:Sale):SaleLine[] => sale.lines ?? [sale];
 export function paidAmount(sale:Sale,payments:Payment[]){
   if(sale.method==='cash')return sale.total;
   const initial=sale.method==='deposit'?sale.received:0;
-  return initial+payments.reduce((sum,row)=>sum+((sale.method==='deposit'?row.saleId===sale.id:row.id===sale.id)?row.amount:0),0);
+  const revision=latestPaymentRevision(sale,payments);
+  return revision?.cumulative??(initial+payments.reduce((sum,row)=>sum+((sale.method==='deposit'?row.saleId===sale.id:row.id===sale.id)?row.amount:0),0));
+}
+
+export function paymentRevisions(sale:Sale,payments:Payment[]){
+  return payments.filter(payment=>payment.saleId===sale.id&&payment.sequence!==undefined).sort((a,b)=>b.sequence!-a.sequence!);
+}
+
+export function latestPaymentRevision(sale:Sale,payments:Payment[]){
+  return paymentRevisions(sale,payments)[0];
+}
+
+export async function addBalancePayment(db:Firestore,bid:string,sale:Sale,recordedBy:string,tendered:number,method:PaymentChannel,id:string){
+  const entry=storeDoc(db,bid,'payments',id);
+  const balance=storeDoc(db,bid,'saleBalances',sale.id);
+  const legacy=storeDoc(db,bid,'payments',sale.method==='deposit'?sale.id+'_balance':sale.id);
+  return runTransaction(db,async t=>{
+    const saleAlert=storeDoc(db,bid,'receivableAlerts',sale.id);
+    const [saved,state,closed,alert]=await Promise.all([t.get(entry),t.get(balance),t.get(legacy),t.get(saleAlert)]);
+    if(saved.exists())return;
+    const previous=state.data();
+    const paid=previous?.paid??(sale.method==='deposit'?sale.received:0);
+    const remaining=sale.total-paid;
+    if(closed.exists()||sale.method==='cash'||remaining<=0)throw Error('This receipt is already settled.');
+    if(!Number.isSafeInteger(tendered)||tendered<=0||tendered>100_000_000_000)throw Error('Enter a valid payment amount.');
+    if(tendered>remaining&&method!=='cash')throw Error('The payment exceeds the current balance.');
+    const amount=Math.min(remaining,tendered),cumulative=paid+amount,sequence=(previous?.sequence??0)+1;
+    t.set(entry,{saleId:sale.id,actor:sale.actor,amount,method,approval:'',recordedBy,createdAt:serverTimestamp(),tendered,cumulative,sequence});
+    t.set(balance,{actor:sale.actor,paid:cumulative,sequence,payment:id});
+    if(cumulative===sale.total&&alert.exists())t.update(saleAlert,{open:false});
+  });
 }
 
 export function receiptVat(sale:Sale) {
@@ -157,7 +189,7 @@ export async function sellBasket(db:Firestore,bid:string,actor:string,register:s
       const sale = prior.data() as Sale;
       if (sale.actor!==actor || sale.register!==register || (sale.store??'main')!==store || sale.method!==method ||
           sale.received!==received || (sale.customer??'')!==(basket.customer??'') || (sale.customerId??'')!==(basket.customerId??'') ||
-          (sale.customerPhone??'')!==(basket.customerPhone??'') || saleLines(sale).length!==basket.lines.length ||
+          (sale.customerPhone??'')!==(basket.customerPhone??'') || (sale.channel??'cash')!==(basket.channel??'cash') || saleLines(sale).length!==basket.lines.length ||
           !saleLines(sale).every((line,i)=>line.product===basket.lines[i].product && line.quantity===basket.lines[i].quantity &&
             line.price===basket.lines[i].price && line.productVersion===basket.lines[i].version))
         throw Error('This reference already belongs to a different checkout.');
@@ -185,14 +217,16 @@ export async function sellBasket(db:Firestore,bid:string,actor:string,register:s
     const total = lines.reduce((sum,l)=>sum+l.price*l.quantity,0);
     if (method==='cash' && (!Number.isSafeInteger(received) || received<total || received>100_000_000_000)) throw Error('Check cash received.');
     if (method==='deposit' && (!Number.isSafeInteger(received) || received<0 || received>=total)) throw Error('Check cash received.');
+    if (basket.channel&&basket.channel!=='cash'&&received>total)throw Error('The payment exceeds the current balance.');
     const {costRef: firstCost, vatRateBps: firstRate, vatAmount: firstVat, ...firstLine}=lines[0];
     const data = {...firstLine,low:lines.some(l=>l.low),lines,total,actor,register,store,currency,method,received,customer:basket.customer??'',
-      ...(basket.customerId?{customerId:basket.customerId,customerPhone:basket.customerPhone??''}:{}),createdAt:serverTimestamp()};
+      ...(basket.customerId?{customerId:basket.customerId,customerPhone:basket.customerPhone??'',...(basket.channel?{channel:basket.channel}:{})}:{}),createdAt:serverTimestamp()};
     t.set(ref,data);
+    if(method==='deposit')t.set(storeDoc(db,bid,'receivableAlerts',basket.id),{actor,createdAt:serverTimestamp(),open:true});
     if(data.low)t.set(...importantEvent(db,bid,actor,'sale',basket.id));
     entries.forEach(({stockRef,stock,left},index)=>t.update(stockRef,{quantity:left,version:stock.version+1,kind:'basket',ref:basket.id,line:index,updatedAt:serverTimestamp()}));
     if (method==='cash'||(method==='deposit'&&received>0)) t.set(storeDoc(db,bid,'payments',basket.id),
-      {actor,amount:method==='cash'?total:received,method:'cash',approval:'',createdAt:serverTimestamp()});
+      {actor,amount:method==='cash'?total:received,method:basket.channel??'cash',approval:'',createdAt:serverTimestamp()});
     return undefined;
   }).then(async prior=>prior??({...(await getDocFromServer(ref)).data() as Sale,id:basket.id}));
 }
@@ -200,9 +234,12 @@ export async function collectCash(db:Firestore,bid:string,sale:Sale,recordedBy:s
   const deposit=sale.method==='deposit';
   const ref = storeDoc(db,bid,'payments',deposit?sale.id+'_balance':sale.id);
   await runTransaction(db,async t=>{
-    if ((await t.get(ref)).exists()) return;
+    const alert=storeDoc(db,bid,'receivableAlerts',sale.id);
+    const [existing,notice]=await Promise.all([t.get(ref),t.get(alert)]);
+    if (existing.exists()) return;
     t.set(ref,{actor:sale.actor,amount:deposit?sale.total-sale.received:sale.total,
       ...(deposit?{saleId:sale.id}:{}),method:'cash',approval:'',recordedBy,createdAt:serverTimestamp()});
+    if(notice.exists())t.update(alert,{open:false});
   });
 }
 

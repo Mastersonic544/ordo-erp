@@ -2,7 +2,7 @@ import {collection,doc,getDocFromServer,onSnapshot,query,runTransaction,where,ty
 import {activity} from './activity.ts';
 
 export type Customer = {id:string;name:string;store:string};
-export type CustomerDetails = {phone:string;address:string;notes:string};
+export type CustomerDetails = {phone:string;address:string;notes:string;fiscalId?:string};
 const nameKey=(name:string)=>name.toLowerCase();
 export const cleanCustomerName=(name:string)=>name.trim().replace(/\s+/g,' ');
 const defaults:CustomerDetails={phone:'',address:'',notes:''};
@@ -21,6 +21,7 @@ export async function saveCustomer(db:Firestore,bid:string,store:string,name:str
   const clean=cleanCustomerName(name);
   if(!clean||clean.length>120||clean.includes('/')||clean==='.'||clean==='..')throw Error('Enter a valid customer name.');
   if(details.phone.length>40||details.address.length>300||details.notes.length>500)throw Error('Check the customer details length.');
+  if((details.fiscalId?.length??0)>40)throw Error('Check the matricule fiscal length.');
   const customer:Customer={id:existing?.id??crypto.randomUUID(),name:clean,store};
   const entry=doc(db,'businesses',bid,'customers',customer.id);
   const info=doc(db,'businesses',bid,'customerDetails',customer.id);

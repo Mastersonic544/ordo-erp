@@ -11,15 +11,16 @@ import com.google.firebase.messaging.RemoteMessage
 
 class OrdoMessages : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
-        if (message.data["destination"] != "history") return
+        val destination=message.data["destination"]
+        if (destination !in listOf("history","inbox")) return
         channel(this)
         val manager=getSystemService(NotificationManager::class.java)
         if (!manager.areNotificationsEnabled()) return
         val open=PendingIntent.getActivity(this,1,Intent(this,HostedActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra("destination","history"),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            .putExtra("destination",destination),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         manager.notify(421,Notification.Builder(this,"ordo-activity").setSmallIcon(R.drawable.ic_inbox)
-            .setContentTitle("ORDO activity").setContentText("Open History to review an important change.")
+            .setContentTitle("ORDO updates").setContentText("Open your inbox to review new updates.")
             .setContentIntent(open).setAutoCancel(true).build())
     }
 

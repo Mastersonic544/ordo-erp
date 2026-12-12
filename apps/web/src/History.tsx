@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
 import {collection,onSnapshot,query,Timestamp,where} from 'firebase/firestore';
 import {tr} from '../../../packages/contracts/language';
-import {money,saleLines,type Count,type Payment,type Product,type Sale} from '../../../packages/contracts/model';
+import {money,paymentChannels,saleLines,type Count,type Payment,type Product,type Sale} from '../../../packages/contracts/model';
 import {type Quote} from '../../../packages/contracts/quotes';
 import {type Activity} from '../../../packages/contracts/activity';
 import {db,refLabel,time,type Session} from '../../../packages/contracts/ui';
@@ -39,14 +39,14 @@ export function History({session,stores,products,openReceipt}:{session:Session;s
   const sales=(results.sales??[]) as Sale[];
   const saleStores=new Map(sales.map(sale=>[sale.id,sale.store??'main']));
   const entries:Entry[]=[
-    ...((results.activity??[]) as Activity[]).map(row=>({key:'a'+row.id,actor:row.actor,store:row.store,category:row.kind.startsWith('Item')||row.kind==='Opening stock'?'Inventory':'Administration',
+    ...((results.activity??[]) as Activity[]).map(row=>({key:'a'+row.id,actor:row.actor,store:row.store,category:row.kind.startsWith('Item')||['Opening stock','Material received','Production completed'].includes(row.kind)?'Inventory':'Administration',
       title:tr(row.kind),detail:row.label+(row.change?' · +'+row.change:''),createdAt:row.createdAt})),
     ...sales.map(row=>({key:'s'+row.id,actor:row.actor,store:row.store??'main',category:'Sales',title:tr('Sale')+' '+refLabel(row.id),
       detail:saleLines(row).map(line=>line.name+' −'+line.quantity).join(' · ')+' · '+format(row.total),createdAt:row.createdAt,receipt:row.id})),
     ...((results.stockCounts??[]) as Count[]).map(row=>({key:'i'+row.id,actor:row.actor,store:row.store??'main',category:'Inventory',title:tr('Stock adjustment'),
       detail:productName(row.product)+' · '+row.prior+' → '+row.quantity+' · '+row.reason,createdAt:row.createdAt})),
     ...((results.payments??[]) as (Payment&{recordedBy?:string;store?:string})[]).map(row=>({key:'p'+row.id,actor:row.recordedBy??row.actor,
-      store:row.store??saleStores.get(row.saleId??row.id),category:'Payments',title:tr('Cash payment'),detail:format(row.amount),
+      store:row.store??saleStores.get(row.saleId??row.id),category:'Payments',title:tr('Payment')+' · '+paymentChannels[row.method],detail:format(row.amount),
       createdAt:row.createdAt,receipt:row.saleId??row.id})),
     ...((results.quotes??[]) as Quote[]).map(row=>({key:'q'+row.id,actor:row.actor,store:row.store,category:'Devis',title:tr('Quote')+' '+refLabel(row.id),
       detail:row.customer+' · '+format(row.total),createdAt:row.createdAt})),

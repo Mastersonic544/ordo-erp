@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertFails } from '@firebase/rules-unit-testing';
 import { collection, doc, getDoc, setDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp, Timestamp, getDocs } from 'firebase/firestore';
-import { checkout, propose, redeem, countStock, items, sellBasket, collectCash, stockDoc, reportProfit, paidAmount } from '../packages/contracts/model.ts';
+import { checkout, propose, redeem, countStock, items, sellBasket, collectCash, addBalancePayment, stockDoc, reportProfit, paidAmount } from '../packages/contracts/model.ts';
 import { saveCustomer } from '../packages/contracts/customers.ts';
 import { saveQuote } from '../packages/contracts/quotes.ts';
 
@@ -261,6 +261,19 @@ test('advanced checkout requires registered customers, records exact deposits an
   assert.equal(paidAmount(sale,[settlement]),total);
   const zero=await sellBasket(second,tenant,'cashier2','02',branch,'TND',{...basket,id:'zero-deposit'},'deposit',0);
   assert.equal(await data('payments',zero.id),undefined);
+  assert.equal((await data('receivableAlerts',zero.id)).open,true);
+  await addBalancePayment(second,tenant,zero,'cashier2',500,'transfer','first-installment');
+  await addBalancePayment(second,tenant,zero,'cashier2',500,'transfer','first-installment');
+  const first={id:'first-installment',...await data('payments','first-installment')};
+  assert.equal(first.sequence,1);
+  assert.equal(paidAmount(zero,[first]),500);
+  await assertFails(collectCash(second,tenant,zero,'cashier2'));
+  await addBalancePayment(second,tenant,zero,'cashier2',total+100,'cash','final-installment');
+  const final=await data('payments','final-installment');
+  assert.equal(final.amount,total-500);
+  assert.equal(final.tendered-final.amount,600);
+  assert.equal(final.cumulative,total);
+  assert.equal((await data('receivableAlerts',zero.id)).open,false);
   await setDoc(ref(owner,'productPrivate',product),{supplier:'Example supplier'});
   await assertFails(getDoc(ref(second,'productPrivate',product)));
   await assertFails(getDocs(collection(second,'businesses',tenant,'activity')));

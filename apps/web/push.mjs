@@ -84,14 +84,40 @@ export async function pushScheduled(env,now=Date.now(),sendAndroid){
   const floor=new Date(now-5*60_000).toISOString();
   const since=saved&&saved>floor?saved:floor;
   const token=await monitorToken(env);
-  const query=await fetch(documents(env)+'businesses/'+env.MANAGED_BUSINESS+':runQuery',{
-    method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-    body:JSON.stringify({structuredQuery:{from:[{collectionId:'notifyEvents'}],where:{fieldFilter:{field:{fieldPath:'createdAt'},op:'GREATER_THAN',value:{timestampValue:since}}},
-      orderBy:[{field:{fieldPath:'createdAt'},direction:'DESCENDING'}],limit:1}}),
-  });
-  if(!query.ok)throw Error('Notification monitor could not read activity.');
-  const latest=(await query.json()).find(row=>row.document)?.document.fields.createdAt.timestampValue;
-  if(!latest)return;
+  const business=documents(env)+'businesses/'+env.MANAGED_BUSINESS;
+  const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
+  const preferences=await fetch(business+'/notificationSettings/current',{headers});
+  if(!preferences.ok&&preferences.status!==404)throw Error('Notification preferences could not be read.');
+  const prefs=preferences.ok?(await preferences.json()).fields:{};
+  async function records(group,operator,value,limit){
+    const query=await fetch(business+':runQuery',{method:'POST',headers,body:JSON.stringify({structuredQuery:{
+      from:[{collectionId:group}],where:{fieldFilter:{field:{fieldPath:'createdAt'},op:operator,value:{timestampValue:value}}},
+      orderBy:[{field:{fieldPath:'createdAt'},direction:'DESCENDING'}],limit,
+    }})});
+    if(!query.ok)throw Error('Notification monitor could not read activity.');
+    return (await query.json()).flatMap(row=>row.document?[row.document]:[]);
+  }
+  const activity=await records('notifyEvents','GREATER_THAN',since,20);
+  const latest=activity.find(row=>{
+    const kind=row.fields.kind.stringValue;
+    return (kind==='activity'?prefs.alertActivity:prefs.alertStock)?.booleanValue!==false;
+  })?.fields.createdAt.timestampValue;
+  const timezone=prefs.timezone?.stringValue??'Africa/Tunis';
+  const day=new Intl.DateTimeFormat('sv-SE',{timeZone:timezone}).format(now);
+  const hour=Number(new Intl.DateTimeFormat('en',{timeZone:timezone,hour:'2-digit',hourCycle:'h23'}).format(now));
+  const digest=prefs.alertDigest?.booleanValue===true&&hour===9&&await env.PUSH_STATE.get('digest-day')!==day;
+  const due=[];
+  if(prefs.advanced?.booleanValue===true&&prefs.alertOverdue?.booleanValue!==false&&hour>=9&&await env.PUSH_STATE.get('overdue-day')!==day){
+    const deadline=new Date(now-10*86_400_000).toISOString();
+    const recent=await records('receivableAlerts','LESS_THAN_OR_EQUAL',deadline,100);
+    const cutoff=new Date(now-12*86_400_000).toISOString();
+    for(const row of recent.filter(entry=>entry.fields.open.booleanValue&&entry.fields.createdAt.timestampValue>=cutoff)){
+      const id=row.name.split('/').pop();
+      if(!await env.PUSH_STATE.get('overdue:'+id))due.push(id);
+    }
+    if(!due.length)await env.PUSH_STATE.put('overdue-day',day);
+  }
+  if(!latest&&!digest&&!due.length)return;
   const sent=await Promise.allSettled(keys.map(async ({name})=>{
     const stored=await env.PUSH_STATE.get(name);
     if(!stored)return;
@@ -109,5 +135,9 @@ export async function pushScheduled(env,now=Date.now(),sendAndroid){
     if([404,410].includes(reply.status))await env.PUSH_STATE.delete(name);
     else if(!reply.ok)throw Error('Push provider rejected the notification.');
   }));
-  if(sent.some(reply=>reply.status==='fulfilled'))await env.PUSH_STATE.put('sent-through',latest);
+  if(sent.some(reply=>reply.status==='fulfilled')){
+    if(latest)await env.PUSH_STATE.put('sent-through',latest);
+    if(digest)await env.PUSH_STATE.put('digest-day',day);
+    if(due.length)await Promise.all([env.PUSH_STATE.put('overdue-day',day),...due.map(id=>env.PUSH_STATE.put('overdue:'+id,'1',{expirationTtl:7*86400}))]);
+  }
 }

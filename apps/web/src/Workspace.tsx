@@ -2,7 +2,7 @@ import { language,setLanguage,subscribeLanguage,tr } from '../../../packages/con
 import { useEffect,useRef,useState,useSyncExternalStore } from 'react';
 import { collection,getDocFromServer,onSnapshot,query,runTransaction,where,Timestamp } from 'firebase/firestore';
 import { signOut } from 'firebase/auth';
-import { collectCash,countStock,money,paidAmount,parseUnitCost,reportProfit,saleLines,storeDoc,type Product,type Stock,type Sale,type Payment } from '../../../packages/contracts/model';
+import { collectCash,countStock,money,paidAmount,paymentRevisions,parseUnitCost,reportProfit,saleLines,storeDoc,type Product,type Stock,type Sale,type Payment } from '../../../packages/contracts/model';
 import { auth,db,Icon,Logo,Connectivity,SignIn,SessionWait,time,refLabel,rememberedBusiness,useAuth,useFeed,useSession,useTask,type Session } from '../../../packages/contracts/ui';
 import '../../../packages/design-tokens/base.css';
 import './mobile.css';
@@ -12,11 +12,15 @@ import { Accounting } from './Accounting';
 import { BusinessSettings } from './BusinessSettings';
 import { Customers } from './Customers';
 import { History } from './History';
+import { Manufacturing } from './Manufacturing';
+import { Finances } from './Finances';
+import { InvoiceSettings } from './MonthlyDocuments';
 import {activity,importantEvent} from '../../../packages/contracts/activity';
 import { printReceipt,Receipt,Register } from '../../desktop/src/Register';
 import { Quotes } from '../../desktop/src/Quotes';
+import { BalancePayment } from '../../desktop/src/BalancePayment';
 const navs=[['home','Overview'],['sales','Sales'],['stock','Stock'],['stores','Stores'],['more','Settings']];
-const currentRoute=()=>{const route=location.hash.slice(2);return !route?'home':route==='checkout'?'sales':route==='manage'?'stores':route;};
+const currentRoute=()=>{const route=location.hash.slice(2);return !route?'home':route==='checkout'?'sales':route==='manage'?'stores':route==='manufacturing'?'stock/manufacturing':route;};
 const go=(route:string)=>{location.hash='/'+route;};
 const typeFor=(r:string)=>r.split('/')[0];
 export function Workspace(){
@@ -33,11 +37,13 @@ export function Workspace(){
 }
 function Owner({session}:{session:Session}){
   const {business:b,bid,user}=session;
-  const navigation=[...navs.slice(0,3),...(b.advanced?[['customers','Customers'],['quotes','Quotes']]:[]),['history','History'],...navs.slice(3)];
+  const navigation=[...navs.slice(0,3),...(b.advanced?[['customers','Customers'],['quotes','Devis'],['finances','Finances']]:[]),['history','History'],...navs.slice(3)];
   const {feed,online,loading,error}=useFeed(session);
   const [route,setRoute]=useState(currentRoute);
   const [receiptBack,setReceiptBack]=useState('home');
+  const [receiptVersion,setReceiptVersion]=useState<{sale:string;version?:string}>();
   const [screen,id]=route.split('/');
+  const manufacturingRoute=route==='stock/manufacturing';
   const [seen,setSeen]=useState<Set<string>>(()=>new Set());
   const [tab,setTab]=useState('All');
   const [search,setSearch]=useState('');
@@ -81,6 +87,9 @@ function Owner({session}:{session:Session}){
     },()=>{});
     const pay=[id,id+'_balance'].map(payment=>onSnapshot(storeDoc(db,bid,'payments',payment),snapshot=>{
       if(snapshot.exists())setDirectPayments(old=>({...old,[snapshot.id]:{id:snapshot.id,...snapshot.data()} as Payment}));
+    },()=>{}));
+    pay.push(onSnapshot(query(collection(db,'businesses',bid,'payments'),where('saleId','==',id)),snapshot=>{
+      setDirectPayments(old=>({...old,...Object.fromEntries(snapshot.docs.map(d=>[d.id,{id:d.id,...d.data()} as Payment]))}));
     },()=>{}));
     return ()=>{unsubscribe();pay.forEach(stop=>stop());};
   },[screen,id,bid]);
@@ -151,17 +160,40 @@ function Owner({session}:{session:Session}){
     return ()=>{active=false;};
   },[dailyPayments,dailySales,bid,reportKey,b.timezone]);
   const storeName=(id?:string)=>feed.stores.find(store=>store.id===id)?.name??b.storeName;
+  const [debtAlerts,setDebtAlerts]=useState<{id:string;createdAt:Timestamp}[]>([]);
+  useEffect(()=>{
+    if(!b.advanced||b.alertOverdue===false){setDebtAlerts([]);return;}
+    return onSnapshot(query(collection(db,'businesses',bid,'receivableAlerts'),where('open','==',true)),snapshot=>{
+      setDebtAlerts(snapshot.docs.filter(d=>!d.metadata.hasPendingWrites).map(d=>({id:d.id,createdAt:d.data().createdAt as Timestamp})));
+    },()=>setDebtAlerts([]));
+  },[bid,b.advanced,b.alertOverdue]);
+  const morning=Number(new Intl.DateTimeFormat('en',{timeZone:b.timezone,hour:'2-digit',hourCycle:'h23'}).format(now))>=9;
   const events=[
     ...feed.sales.flatMap(s=>[
       ...(!mute?[{id:'s'+s.id,title:'Sale '+refLabel(s.id),sub:s.name,kind:'Sales',when:s.createdAt,target:'sale/'+s.id}]:[]),
-      ...saleLines(s).filter(line=>line.low).map(line=>({id:'l'+s.id+line.product,title:'Low stock',sub:line.name+' · '+storeName(s.store),kind:'Stock',when:s.createdAt,target:'stock/'+line.product,store:s.store??'main'}))
+      ...saleLines(s).filter(line=>line.low&&b.alertStock!==false).map(line=>({id:'l'+s.id+line.product,title:'Low stock',sub:line.name+' · '+storeName(s.store),kind:'Stock',when:s.createdAt,target:'stock/'+line.product,store:s.store??'main'}))
     ]),
-    ...feed.stockCounts.filter(c=>c.low).map(c=>({id:'c'+c.id,title:'Low stock after count',sub:feed.products.find(p=>p.id===c.product)?.name??c.product,kind:'Stock',when:c.createdAt,target:'stock/'+c.product,store:c.store??'main'})),
+    ...feed.stockCounts.filter(c=>c.low&&b.alertStock!==false).map(c=>({id:'c'+c.id,title:'Low stock after count',sub:feed.products.find(p=>p.id===c.product)?.name??c.product,kind:'Stock',when:c.createdAt,target:'stock/'+c.product,store:c.store??'main'})),
+    ...debtAlerts.filter(row=>row.createdAt.toMillis()<=now-10*86400000).map(row=>({
+      id:'overdue-'+row.id,title:'Overdue customer balance',sub:tr("Receipt")+' '+refLabel(row.id),
+      kind:'Payments',when:Timestamp.fromMillis(row.createdAt.toMillis()+10*86400000),target:'sale/'+row.id
+    })),
+    ...(b.alertDigest&&morning?[{id:'digest-'+today,title:'Morning summary',sub:tr("Yesterday")+' · '+yesterday,
+      kind:'Sales',when:Timestamp.fromMillis(Date.parse(today+'T09:00:00Z')),target:'home'}]:[]),
   ].sort((a,b)=>b.when.toMillis()-a.when.toMillis());
   const item=feed.products.find(x=>x.id===id);
   const receipt=feed.sales.find(x=>x.id===id)??daily?.find(x=>x.id===id)??(directSale?.id===id?directSale:undefined);
+  const versions=receipt?paymentRevisions(receipt,paymentFeed):[];
+  const chosenVersion=receiptVersion?.sale===id?receiptVersion?.version:undefined;
+  const revision=chosenVersion==='original'?undefined:versions.find(row=>row.id===chosenVersion)??versions[0];
+  const receiptPaid=receipt?(chosenVersion==='original'?(receipt.method==='unpaid'?0:Math.min(receipt.total,receipt.received)):revision?.cumulative??received(receipt)):0;
   useStockAlerts(events.filter(e=>e.kind==='Stock'),online,session);
-  const openEvent=(e:typeof events[number])=>{setSeen(old=>new Set([...old,e.id]));if('store' in e&&typeof e.store==='string')setStoreId(e.store);setReceiptBack(route);go(e.target);};
+  const openEvent=(e:typeof events[number])=>{
+    setSeen(old=>new Set([...old,e.id]));
+    if('store' in e&&typeof e.store==='string')setStoreId(e.store);
+    if(e.target==='home'){setMonthly(false);setReportDate(yesterday);}
+    setReceiptBack(route);go(e.target);
+  };
   const listing=(list:Product[],stocks=feed.stocks)=>list.length?<div className="lines stock-picker">{[...list].sort((a,b)=>a.name.localeCompare(b.name)).map(p=>{
     const s=stocks.find(stock=>stock.id===p.id);
     return <button key={p.id} className="list-button" onClick={()=>{if(showDashboard)setStoreId(dashboardStoreId??'main');go('stock/'+p.id);}}><span><strong>{p.name}</strong><br/><small>{[p.category,p.barcode].filter(Boolean).join(' · ')}</small></span>
@@ -173,7 +205,7 @@ function Owner({session}:{session:Session}){
   </div></header><main>
     {error&&<p role="alert" className="error">{error}</p>}
     {!online&&!loading&&<p className="quiet" role="status">{tr("Showing last available data. Changes require a connection.")}</p>}
-    {id&&<button className="flat row" onClick={()=>go(screen==='sale'?receiptBack:screen==='edit'?'stock/'+id:screen==='staff'?'stores':screen)}><Icon name="back"/> {tr("Back")}</button>}
+    {id&&!manufacturingRoute&&<button className="flat row" onClick={()=>go(screen==='sale'?receiptBack:screen==='edit'?'stock/'+id:screen==='staff'?'stores':screen)}><Icon name="back"/> {tr("Back")}</button>}
     {route==='sales'&&<div className="stack">
       <label className="store-picker">{tr("Selling at")}<select value={registerStore} onChange={e=>setRegisterStore(e.target.value)}>{locations.map(store=><option key={store.id} value={store.id}>{store.name}</option>)}</select></label>
       <Register embedded key={registerStore} session={{...session,member:{...session.member,store:registerStore}}}/>
@@ -185,7 +217,13 @@ function Owner({session}:{session:Session}){
       recent={sales([...(scopedDaily??[])].sort((a,b)=>b.createdAt.toMillis()-a.createdAt.toMillis()).slice(0,8))} alerts={<StockAlertSettings askOnly/>}/>}
     {screen==='stock'&&id!=='new'&&<label className="store-picker">{tr("Stock at")}<select value={storeId} onChange={selectStore}>{locations.map(store=><option key={store.id} value={store.id}>{store.name}</option>)}</select></label>}
     {screen==='stock'&&stockError&&<p className="error" role="alert">{stockError}</p>}
-    {route==='stock'&&<div className="stack"><div className="row between"><h1>{tr("Stock")}</h1><button className="primary" onClick={()=>go('stock/new')}>{tr("Add item")}</button></div>
+    {route==='stock'&&<div className="module-heading stock-heading"><h1>{tr("Stock")}</h1>
+      <button className="primary module-inline" onClick={()=>go('stock/new')}><Icon name="plus"/> {tr("Add item")}</button></div>}
+    {(route==='stock'||manufacturingRoute)&&b.advanced&&b.manufacturing&&<div className="stock-sections" role="navigation" aria-label={tr("Stock sections")}>
+      <a href="#/stock" aria-current={route==='stock'?'page':undefined}><Icon name="stock"/> {tr("Inventory")}</a>
+      <a href="#/stock/manufacturing" aria-current={manufacturingRoute?'page':undefined}><Icon name="manufacturing"/> {tr("Manufacturing")}</a>
+    </div>}
+    {route==='stock'&&<div className="stack">
       <div className="form-fields"><label>{tr("Search by name or barcode")}<input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></label>
       <label>{tr("Availability")}<select value={inventoryState} onChange={e=>setInventoryState(e.target.value)}>
         <option value="active">{tr("Active items")}</option><option value="archived">{tr("Archived items")}</option><option value="low">{tr("Low or out of stock")}</option><option value="all">{tr("All items")}</option>
@@ -203,39 +241,50 @@ function Owner({session}:{session:Session}){
     </div>}
     {screen==='edit'&&item&&<Manage key={item.id} session={session} stores={feed.stores} products={feed.products} mode="item" item={item} online={online}/>}
     {route==='stock/new'&&<Manage session={session} stores={feed.stores} products={feed.products} mode="item" initialStore={storeId} online={online}/>}
+    {manufacturingRoute&&(b.advanced&&b.manufacturing
+      ?<Manufacturing session={session} stores={locations} products={feed.products} online={online} initialStore={storeId}/>
+      :<p className="empty">{tr("Enable Advanced mode and Manufacturing in Settings.")}</p>)}
     {(route==='stores'||screen==='staff')&&<Manage key={route} session={session} stores={feed.stores} products={feed.products} mode="manage" staffId={screen==='staff'?id:undefined}
       onStore={store=>go('stores/'+store)} onStaff={cashier=>go('staff/'+cashier)} online={online}/>}
     {route==='accounting'&&<Accounting business={b} sales={daily} date={selectedDate} today={today}
       monthly={monthly} onDate={setReportDate} onMonthly={setMonthly}/>}
-    {route==='customers'&&(b.advanced?<Customers session={session} stores={locations} online={online} onReceipt={sale=>{setReceiptBack('customers');go('sale/'+sale);}}/>:
+    {screen==='customers'&&(b.advanced?<Customers key={route} initialCustomer={id} session={session} stores={locations} online={online} onReceipt={(sale,customer)=>{setReceiptBack('customers/'+customer);go('sale/'+sale);}}/>:
       <p className="empty">{tr("Enable Advanced mode to view customers.")}</p>)}
     {route==='quotes'&&b.advanced&&<Quotes session={session}/>}
+    {screen==='finances'&&b.advanced&&<Finances key={route} session={session} stores={locations} online={online}
+      defaultScope={id==='overdue'?'overdue':'receivables'} onCustomer={customer=>go('customers/'+customer)}
+      onReceipt={sale=>{setReceiptBack(route);go('sale/'+sale);}}/>}
     {route==='history'&&<History session={session} stores={locations} products={feed.products}
       openReceipt={sale=>{setReceiptBack('history');go('sale/'+sale);}}/>}
     {screen==='sale'&&id&&receipt&&<div className="panel overview-card stack">
-      <Receipt sale={receipt} amountPaid={received(receipt)} session={session} storeName={storeName(receipt.store)}/>
+      <Receipt sale={receipt} amountPaid={receiptPaid} revision={revision} session={session} storeName={storeName(receipt.store)}/>
       {receiptTask.message&&<p className="error" role="alert">{tr(receiptTask.message)}</p>}
       <div className="row wrap">
         <button onClick={printReceipt}>{tr("Print receipt")}</button>
-        {received(receipt)<receipt.total&&<button className="primary" disabled={!online||receiptTask.busy} onClick={()=>{
+        {!b.advanced&&!versions.length&&received(receipt)<receipt.total&&<button className="primary" disabled={!online||receiptTask.busy} onClick={()=>{
           if(window.confirm(tr("Record cash payment")+' '+money(receipt.total-received(receipt),b)+'?'))
             void receiptTask.run(()=>collectCash(db,bid,receipt,user.uid));
         }}>{tr("Record remaining balance")}</button>}
       </div>
-      <div className="receipt"><Receipt sale={receipt} amountPaid={received(receipt)} session={session} storeName={storeName(receipt.store)}/></div>
+      {(b.advanced||versions.length>0)&&<BalancePayment key={receipt.id} session={session} sale={receipt} paid={received(receipt)} online={online}
+        versions={versions} selected={chosenVersion} onSelect={version=>setReceiptVersion({sale:receipt.id,version})}/>}
+      <div className="receipt"><Receipt sale={receipt} amountPaid={receiptPaid} revision={revision} session={session} storeName={storeName(receipt.store)}/></div>
     </div>}
-    {route==='inbox'&&<div className="stack"><h1>{tr("Inbox")}</h1><p className="quiet">{tr("Updates while ORDO is open.")}</p><div className="filters">{['All','Stock','Sales'].map(t=><button key={t} className={t===tab?'selected':''} aria-pressed={t===tab} onClick={()=>setTab(t)}>{tr(t)}</button>)}</div>
+    {route==='inbox'&&<div className="stack"><h1>{tr("Inbox")}</h1><div className="filters">{['All','Stock','Sales','Payments'].map(t=><button key={t} className={t===tab?'selected':''} aria-pressed={t===tab} onClick={()=>setTab(t)}>{tr(t)}</button>)}</div>
       <div className="lines">{events.filter(e=>tab==='All'||tab===e.kind).map(e=><button key={e.id} className="list-button" onClick={()=>openEvent(e)}><span><strong>{tr(e.title)}</strong><br/><small>{e.sub}</small></span><span className="end event-time">{time(e.when,b)}{!seen.has(e.id)&&<><br/><span className="ok">{tr("Unread")}</span></>}</span></button>)}</div>
       {!events.some(e=>tab==='All'||tab===e.kind)&&<p className="empty">{tr("No activity in this view.")}</p>}</div>}
     {route==='more'&&<div className="stack"><h1>{tr("Settings")}</h1>
       <label>{tr("Language")}<select value={language()} onChange={e=>setLanguage(e.target.value==='fr'?'fr':'en')}>
         <option value="en">English</option><option value="fr">Français</option>
-      </select></label><BusinessSettings session={session} online={online}/><section className="section"><h2>{tr("Business")}</h2><dl className="detail"><dt>{tr("Store")}</dt><dd>{b.storeName}</dd><dt>{tr("Currency")}</dt><dd>{b.currency}</dd><dt>{tr("Timezone")}</dt><dd>{b.timezone}</dd><dt>{tr("Role")}</dt><dd>{tr("Owner")}</dd><dt>{tr("Account")}</dt><dd>{user.email}</dd></dl></section>
-      <section className="section"><h2>{tr("Notifications")}</h2><button aria-pressed={mute} onClick={()=>setMute(!mute)}>{mute?tr("Show sales in inbox"):tr("Mute sales in inbox")}</button><p className="quiet">{tr("Stock alerts remain visible.")}</p></section>
-      <button onClick={()=>go('accounting')}>{tr("Sales accounting")}</button><StockAlertSettings session={session}/><AndroidAlerts session={session}/><button onClick={()=>{
+      </select></label><BusinessSettings session={session} online={online} notifications={<>
+        <button type="button" role="switch" aria-label={tr("Sales in inbox")} aria-checked={!mute} onClick={()=>setMute(!mute)}>{mute?tr("Show sales in inbox"):tr("Mute sales in inbox")}</button>
+        <StockAlertSettings session={session}/><AndroidAlerts session={session}/>
+      </>}/><section className="section"><h2>{tr("Business")}</h2><dl className="detail"><dt>{tr("Store")}</dt><dd>{b.storeName}</dd><dt>{tr("Currency")}</dt><dd>{b.currency}</dd><dt>{tr("Timezone")}</dt><dd>{b.timezone}</dd><dt>{tr("Role")}</dt><dd>{tr("Owner")}</dd><dt>{tr("Account")}</dt><dd>{user.email}</dd></dl></section>
+      {b.advanced&&<InvoiceSettings session={session} online={online}/>}
+      <button onClick={()=>go('accounting')}>{tr("Sales accounting")}</button><button onClick={()=>{
         go('home');void Promise.allSettled([removeBackgroundAlerts(session),removeAndroidAlerts(session)]).finally(()=>signOut(auth));
       }}>{tr("Sign out")}</button></div>}
-    {id&&!item&&!receipt&&!selectedStore&&screen!=='staff'&&route!=='stock/new'&&<p className="empty">{loading?'Loading details…':'This record is outside the current activity window or unavailable.'}</p>}
+    {id&&!item&&!receipt&&!selectedStore&&!['staff','customers','finances'].includes(screen)&&route!=='stock/new'&&!manufacturingRoute&&<p className="empty">{loading?'Loading details…':'This record is outside the current activity window or unavailable.'}</p>}
   </main><nav aria-label={tr("Workspace")} className={'advanced-navigation'+(b.advanced?' with-customers':'')}>{navigation.map(([key,label])=><button key={key} aria-current={(typeFor(route)===key||(key==='stock'&&screen==='edit')||(key==='more'&&screen==='accounting')||(key==='stores'&&screen==='staff'))?'page':undefined} onClick={()=>go(key)}><Icon name={key==='quotes'?'quote':key}/>{tr(label)}</button>)}</nav></div>;
 }
 function StockItem({item,stock,store,session,online,recent}:{item:Product;stock?:Stock;store:string;session:Session;online:boolean;recent:ReturnType<typeof useFeed>['feed']['stockCounts']}){

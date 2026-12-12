@@ -289,6 +289,95 @@ Retry checkout|Réessayer l’encaissement
 Finalize sale|Valider la vente
 Open receipt|Ouvrir le reçu
 Record cash payment|Enregistrer le paiement en espèces
+Item details|Détails de l’article
+Pricing and TVA|Prix et TVA
+Opening stock|Stock initial
+Advanced and notifications|Mode avancé et notifications
+Manufacturing|Fabrication
+Stock sections|Sections du stock
+Manufacture|Fabriquer
+Add|Ajouter
+Low-stock alerts|Alertes de stock bas
+Important activity|Activité importante
+Overdue customer balances|Soldes clients en retard
+Overdue customer balance|Solde client en retard
+Morning summary|Résumé du matin
+Sales in inbox|Ventes dans la boîte de réception
+Device notifications|Notifications de l’appareil
+Receive raw material|Réception de matières premières
+Material|Matière
+Raw material|Matière première
+New material|Nouvelle matière
+Choose a material|Choisir une matière
+Quantity (pieces)|Qté (pièces)
+Quantity (rolls)|Qté (rouleaux)
+rolls|rouleaux
+Quantity received|Quantité reçue
+Materials used|Matières utilisées
+Quantity withdrawn|Quantité prélevée
+Scrap|Rebuts
+Add material|Ajouter une matière
+Finished stock|Stock des produits finis
+Finished item|Produit fini
+No finished item|Aucun produit fini
+Sellable output (Qté)|Production vendable (qté)
+Create a finished item|Créer un produit fini
+New finished item|Nouveau produit fini
+Finished items added to stock.|Produits finis ajoutés au stock.
+Raw material added.|Matière première ajoutée.
+Scrapped production recorded.|Lot mis au rebut enregistré.
+Enable Advanced mode and Manufacturing in Settings.|Activez le mode avancé et la fabrication dans les paramètres.
+Scrap or production notes|Notes sur les rebuts ou la production
+Add to stock|Ajouter au stock
+Operations|Opérations
+Operation|Opération
+Sellable units|Unités vendables
+Waste|Déchets
+Waste cost|Coût des déchets
+Waste by material|Déchets par matière
+No waste in this period.|Aucun déchet sur cette période.
+No materials in this store.|Aucune matière dans ce magasin.
+All dates|Toutes les dates
+units|unités
+Production log|Journal de production
+No production in this period.|Aucune production sur cette période.
+Scrapped run|Lot mis au rebut
+Withdrawn|Prélevé
+Raw materials|Matières premières
+Material received|Matière réceptionnée
+Production completed|Production terminée
+Finances|Finances
+Add supplier bill|Ajouter une facture fournisseur
+Sales billed|Ventes facturées
+Payments collected|Règlements encaissés
+Customer receivables|Créances clients
+Overdue receivables|Créances en retard
+Supplier payables|Dettes fournisseurs
+Due date|Échéance
+Save bill|Enregistrer la facture
+Record supplier payment|Enregistrer un règlement fournisseur
+Largest customer balances|Plus gros soldes clients
+Oldest open customer balances|Soldes clients impayés les plus anciens
+Buying frequency and sales|Fréquence d’achat et ventes
+Customer directory|Annuaire des clients
+Edit profile|Modifier le profil
+No records in this period.|Aucune écriture sur cette période.
+Clear day filter|Réinitialiser le filtre par jour
+Invoice issuer details|Coordonnées de facturation
+Save invoice details|Enregistrer les coordonnées
+Monthly documents|Documents mensuels
+Monthly invoice|Facture mensuelle
+Monthly receipt|Relevé mensuel
+Issue invoice|Émettre la facture
+Share PDF|Partager le PDF
+Edit payment|Modifier le paiement
+Amount received|Montant reçu
+Applied to balance|Imputé au solde
+Save payment|Enregistrer le paiement
+Receipt version|Version du reçu
+Latest receipt|Dernier reçu
+Original receipt|Reçu d’origine
+Latest payment|Dernier règlement
 Paid · Cash|Payé en espèces
 Paid|Payé
 Unpaid|Impayé

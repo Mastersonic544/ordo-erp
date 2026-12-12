@@ -69,8 +69,7 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
       });
       return 'Item updated.';
     }
-    const sku=crypto.randomUUID().toUpperCase(), barcode=field('barcode');
-    if(barcode&&!/^[A-Za-z0-9_-]{1,80}$/.test(barcode))throw Error('Use letters, digits, hyphens or underscores in the barcode.');
+    const sku=crypto.randomUUID().toUpperCase();
     const id='sku_'+sku;
     const product=storeDoc(db,bid,'products',id);
     const batch=writeBatch(db);
@@ -78,10 +77,7 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
     if(price<1||price>100_000_000)throw Error('Enter a selling price in range.');
     const name=field('name');
     if(!name)throw Error('Enter the item name.');
-    if(barcode&&products.some(p=>p.barcode.toLowerCase()===barcode.toLowerCase()))
-      throw Error('An item already uses this barcode.');
-    if(barcode)batch.set(storeDoc(db,bid,'barcodes',barcode.toLowerCase()),{product:id});
-    batch.set(product,{name,sku,barcode,category:field('category'),unit:'each',price,...vat,active:true,version:1});
+    batch.set(product,{name,sku,barcode:'',category:field('category'),unit:'each',price,...vat,active:true,version:1});
     if(supply)batch.set(storeDoc(db,bid,'productPrivate',id),{supplier:supply});
     const store=field('store');
     const unitCost=parseUnitCost(field('unitCost'),business.exponent);
@@ -192,15 +188,14 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
   </div>;
   return <div className="stack"><h1>{mode==='item'?(item?'Edit item':'Add item'):'Stores and staff'}</h1>
     {task.message&&<p role="alert" className="error">{tr(task.message)}</p>}{notice&&<p role="status" className="ok">{tr(notice)}</p>}
-    <div className="management-grid">
-    {mode==='item'?<form className="panel stack" onSubmit={e=>submit(e,addItem)}>
-      <label>{tr("Item name")}<input name="name" maxLength={120} defaultValue={item?.name} required/></label>
-      <div className="form-fields">
+    <div className={mode==='item'?'item-editor':'management-grid'}>
+    {mode==='item'?<form className="panel stack item-form" onSubmit={e=>submit(e,addItem)}>
+      <fieldset><legend>{tr("Item details")}</legend><div className="item-fields">
+        <label className="item-name">{tr("Item name")}<input name="name" maxLength={120} defaultValue={item?.name} required/></label>
         <label>{tr("Category")}<input name="category" maxLength={80} defaultValue={item?.category}/></label>
         <label>{tr("Supplier name")}<input name="supplier" maxLength={120} key={supplier===undefined?'loading':'supplier'} defaultValue={supplier} disabled={supplier===undefined}/></label>
-        {!item&&<label>{tr("Barcode")}<input name="barcode" maxLength={80}/></label>}
-      </div>
-      <div className="form-fields">
+      </div></fieldset>
+      <fieldset><legend>{tr("Pricing and TVA")}</legend><div className="item-fields">
         <label>{tr("Selling price (TTC)")} ({business.currency})<input name="price" inputMode="decimal" defaultValue={item?(item.price/10**business.exponent).toFixed(business.exponent):undefined} required/></label>
         <label>{tr("TVA rate")}<select name="vatChoice" value={vatChoice} onChange={e=>setVatChoice(e.target.value)} required={!item}>
           <option value="" disabled>{tr(item?"TVA unconfigured":"Choose a TVA rate.")}</option>
@@ -211,11 +206,11 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
         {vatChoice==='custom'&&<label>{tr("Custom TVA rate (%)")}<input name="customVat" inputMode="decimal" defaultValue={configuredVat===undefined?undefined:String(configuredVat/100)} required/></label>}
       </div>
       <p className="quiet">{tr("Enter the price the customer pays, with any TVA already included.")}</p>
-      {!item&&<div className="form-fields">
+      {!item&&<div className="item-fields">
         <label>{tr("Purchase price per unit")} ({business.currency})<input name="unitCost" inputMode="decimal" required/></label>
         <p className="quiet">{tr("Exclude only the supplier TVA your business can recover.")}</p>
-      </div>}
-      {item?<label className="row"><input type="checkbox" name="active" defaultChecked={item.active}/> {tr("Active item (uncheck to archive)")}</label>:<>{locationField()}<div className="form-fields"><label>{tr("Opening quantity")}<input name="quantity" type="number" min="0" max="1000000" step="1" defaultValue="0" required/></label><label>{tr("Low-stock threshold")}<input name="threshold" type="number" min="0" max="1000000" step="1" defaultValue="2" required/></label></div></>}
+      </div>}</fieldset>
+      {item?<label className="row"><input type="checkbox" name="active" defaultChecked={item.active}/> {tr("Active item (uncheck to archive)")}</label>:<fieldset><legend>{tr("Opening stock")}</legend><div className="item-fields">{locationField()}<label>{tr("Opening quantity")}<input name="quantity" type="number" min="0" max="1000000" step="1" defaultValue="0" required/></label><label>{tr("Low-stock threshold")}<input name="threshold" type="number" min="0" max="1000000" step="1" defaultValue="2" required/></label></div></fieldset>}
       <button className="primary" disabled={!online||task.busy||supplier===undefined}>{item?tr("Save item"):tr("Add item")}</button>
     </form>:<>
       <section className="panel stack"><h2>{tr("Stores")}</h2><div className="lines">{locations.map(location=><button className="list-button" key={location.id} onClick={()=>onStore?.(location.id)}><strong>{location.name}</strong><span className="quiet">{tr("Overview")}</span></button>)}</div></section>

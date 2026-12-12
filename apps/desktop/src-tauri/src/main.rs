@@ -141,6 +141,7 @@ struct Basket {
     customer: Option<String>,
     customer_id: Option<String>,
     customer_phone: Option<String>,
+    channel: Option<String>,
     method: Option<String>,
     received: Option<u64>,
 }
@@ -189,6 +190,7 @@ fn load_basket(
             customer: None,
             customer_id: None,
             customer_phone: None,
+            channel: None,
             method: draft.method,
             received: draft.received,
         }))

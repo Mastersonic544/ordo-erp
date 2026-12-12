@@ -110,12 +110,13 @@ class HostedActivity : ComponentActivity() {
     }
 
     private fun openPage(intent: Intent?) {
-        web.loadUrl("https://$ordoHost/"+if(intent?.getStringExtra("destination")=="history")"#/history" else "")
+        val destination=intent?.getStringExtra("destination")
+        web.loadUrl("https://$ordoHost/"+if(destination in listOf("history","inbox"))"#/$destination" else "")
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if(intent.getStringExtra("destination")=="history")openPage(intent)
+        if(intent.getStringExtra("destination") in listOf("history","inbox"))openPage(intent)
     }
 
     private fun sendToPage(event:String,value:String){
