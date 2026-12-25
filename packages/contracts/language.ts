@@ -594,6 +594,8 @@ Barcode layout could not be saved.|Impossible d’enregistrer la mise en page du
 Save barcode layout|Enregistrer la mise en page du code-barres
 Click the pen on any barcode label to edit its layout. The default label size is 40 mm × 30 mm.|Cliquez sur le stylo d’une étiquette code-barres pour modifier sa mise en page. La taille par défaut est 40 mm × 30 mm.
 Tokens: {name} {price} {code} {reference} {business} {store}|Variables : {name} {price} {code} {reference} {business} {store}
+Cash back|Monnaie à rendre
+Still to pay|Reste à payer
 Drag|Glisser
 Receipt printing|Impression des reçus
 Saved for your account on this device.|Enregistré pour votre compte sur cet appareil.

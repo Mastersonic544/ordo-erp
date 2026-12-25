@@ -10,7 +10,7 @@ call npx tsc >> %LOG% 2>&1 || goto failed
 call npm run build:web >> %LOG% 2>&1 || goto failed
 echo Pushing to GitHub main...
 git add -A >> %LOG% 2>&1 || goto failed
-git diff --cached --quiet || git commit -m "Add Finances recap and cashier stats, scan from anywhere, move print options to Settings" >> %LOG% 2>&1 || goto failed
+git diff --cached --quiet || git commit -m "Show live cash back at checkout" >> %LOG% 2>&1 || goto failed
 git push origin main >> %LOG% 2>&1 || goto failed
 echo PUSHED >> %LOG%
 echo Publishing to the live address...

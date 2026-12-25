@@ -266,9 +266,11 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
   const versions=receipt?paymentRevisions(receipt,feed.payments):[];
   const revision=receiptVersion==='original'?undefined:versions.find(row=>row.id===receiptVersion)??versions[0];
   const printablePaid=shown?(receiptVersion==='original'?(shown.method==='unpaid'?0:Math.min(shown.total,shown.received)):revision?.cumulative??receivedFor(shown)):0;
+  // Positive: cash to hand back. Negative: what the customer still has to pay.
   let change:number|undefined;
-  if(effectiveMethod==='cash'&&(draft?.received!=null||received))try{
-    change=Math.max(0,(draft?.received??parseMoney(received,business.exponent))-total);
+  const cashPayment=effectiveMethod!=='unpaid'&&(!business.advanced||(draft?.method?draft.channel??'cash':channel)==='cash');
+  if(cashPayment&&(draft?.received!=null||received.trim()))try{
+    change=(draft?.received??parseMoney(received.trim().replace(/[.,]$/,''),business.exponent))-total;
   }catch{/* Checkout displays the validation error. */}
   const Content=embedded?'div':'main';
   const links=<>
@@ -355,13 +357,15 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
                 </select></label>
               </>}
               {(business.advanced||effectiveMethod==='cash')&&<><label>{tr(business.advanced?"Amount paid or proposed deposit":"Cash received")}<input inputMode="decimal" placeholder={(business.advanced?total:0).toString()==='0'?(0).toFixed(business.exponent):(total/10**business.exponent).toFixed(business.exponent)} disabled={!!draft?.method||task.busy} value={draft?.received==null?received:(draft.received/10**business.exponent).toFixed(business.exponent)} onChange={e=>setReceived(e.target.value)}/></label>
-              {!business.advanced&&<div className="row between"><span>{tr("Change")}</span><strong>{change===undefined?'—':moneyOf(change)}</strong></div>}</>}
+              {cashPayment&&!quoting&&<div className={'cash-back'+(change===undefined?' cash-back-empty':change<0?' cash-back-short':'')} aria-live="polite">
+                <span>{tr(change!==undefined&&change<0?"Still to pay":"Cash back")}</span><strong>{change===undefined?'—':moneyOf(Math.abs(change))}</strong></div>}</>}
               <div className="row wrap checkout-actions">
                 {allowSales&&!quoting&&<button ref={finalizeButton} className="primary" disabled={!draft||!online||task.busy||!ready} onClick={()=>void task.run(finalize)}>{tr(draft?.method?'Retry checkout':'Finalize sale')}</button>}
                 {allowQuotes&&<button className={quoting?'primary':undefined} disabled={!draft||!customerInput||!online||task.busy||!!draft.method} onClick={()=>void task.run(quote)}>{tr("Create quote")}</button>}
               </div>
             </section>
-            {last&&!quoting&&<div className="panel row between wrap sale-complete"><p className="ok" role="status">Sale recorded · {refLabel(last.id)}</p><div className="row wrap"><button onClick={()=>openHistory(last.id)}>{tr("Open receipt")}</button><button onClick={printPage}>{tr("Print receipt")}</button></div></div>}
+            {last&&!quoting&&<div className="panel row between wrap sale-complete"><p className="ok" role="status">Sale recorded · {refLabel(last.id)}</p>
+              {last.method==='cash'&&last.received>last.total&&<div className="cash-back"><span>{tr("Cash back")}</span><strong>{moneyOf(last.received-last.total)}</strong></div>}<div className="row wrap"><button onClick={()=>openHistory(last.id)}>{tr("Open receipt")}</button><button onClick={printPage}>{tr("Print receipt")}</button></div></div>}
               <section className="panel basket"><div className="row between"><h2>{tr("Cart")}</h2><small aria-live="polite">{lines.reduce((sum,line)=>sum+line.quantity,0)} items</small></div>
                 {lines.length===0?<p className="empty">{tr("Choose an item from the list or scan its barcode.")}</p>:
                   <div className="lines">{/* Newest first here; the receipt keeps the order of the sale. */lines.map((line,index)=>{

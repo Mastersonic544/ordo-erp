@@ -159,3 +159,4 @@ The limit is one SKU per sale. Secure onboarding, invitations, product and thres
 - A barcode reader works from anywhere on Sales and Stock unless a text field is focused. A scanned code is added 80 ms after its last character, so a short barcode no longer matches the start of a longer one. The cart shows the newest item first; receipts keep the order of the sale.
 - Bill format and automatic printing moved to Settings, or to the side menu for cashiers, who have no Settings page.
 - Tested with simulated reader keystrokes. A physical reader and printer were not exercised.
+- Checkout shows the cash back under the amount paid in every mode, updated while typing, or what is still to pay. It stays visible after the sale. It is hidden for cheque, draft and transfer.
