@@ -483,7 +483,7 @@ Invalid barcode|Code-barres non valide
 Missing name|Nom manquant
 Missing supplier|Fournisseur manquant
 Needs name or price · unavailable in Sales|Nom ou prix manquant · vente impossible
-Missing name or selling price keeps an item out of Sales. Missing supplier shows a warning. Blank costs, TVA, counts and thresholds default to zero.|Sans nom ou prix de vente, l’article est exclu des ventes. Un fournisseur manquant déclenche un avertissement. Les coûts, la TVA, les quantités et les seuils vides valent zéro.
+Every row needs its own reference. A reference already in stock is skipped. Missing name or selling price keeps an item out of Sales. Missing supplier shows a warning. Blank costs, TVA, counts and thresholds default to zero.|Chaque ligne doit avoir sa propre référence. Une référence déjà en stock est ignorée. Sans nom ou prix de vente, l’article est exclu des ventes. Un fournisseur manquant déclenche un avertissement. Les coûts, la TVA, les quantités et les seuils vides valent zéro.
 Export stock CSV|Exporter le stock en CSV
 Exporting…|Export en cours…
 Export failed. Try again.|Échec de l’export. Réessayez.
@@ -572,14 +572,16 @@ Divider line|Ligne de séparation
 Only owners and managers can edit bill formats.|Seuls les propriétaires et les responsables peuvent modifier les formats de facture.
 Customize the printed bill layout, theme and elements for Small, Medium and Large formats.|Personnalisez la mise en page, le thème et les éléments de la facture pour les formats Petit, Moyen et Grand.
 Saving…|Enregistrement…
-Item image|Image de l’article
+Add image|Ajouter une image
+Change image|Changer l’image
 Remove image|Retirer l’image
 Uploading image…|Téléversement de l’image…
-Image uploaded.|Image téléversée.
 Reference|Référence
 Ref.|Réf.
 Generated on save|Généré à l’enregistrement
-Optional item reference|Référence facultative de l’article
+Enter a reference of up to 120 characters.|Saisissez une référence de 120 caractères maximum.
+This reference already belongs to another item.|Cette référence appartient déjà à un autre article.
+Already in stock, skipped|Déjà en stock, ignorées
 Barcode creation studio|Studio de création d’étiquettes
 Open barcode studio|Ouvrir le studio d’étiquettes
 Customize the printed barcode label layout, size, theme and elements. The default label is 40 mm × 30 mm and applies to every item.|Personnalisez la mise en page, la taille, le thème et les éléments des étiquettes code-barres. L’étiquette par défaut mesure 40 mm × 30 mm et s’applique à tous les articles.

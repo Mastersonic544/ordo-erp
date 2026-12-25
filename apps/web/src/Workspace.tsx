@@ -1,11 +1,12 @@
 import {Scanner,BarcodeField} from '../../../packages/contracts/Barcode';
+import {ItemPhoto} from './ItemPhoto';
 import {ItemImage} from '../../../packages/contracts/ItemImage';
 import {AutoPrintOption,BillFormatSelect,useAutoPrint,useBillFormat,useBillTemplates} from '../../../packages/contracts/Bill';
 import {BillStudio} from './BillStudio';
 import {BarcodeStudio} from './BarcodeStudio';
 import {StockExport} from './StockExport';
 import { language,setLanguage,subscribeLanguage,tr } from '../../../packages/contracts/language';
-import { useEffect,useRef,useState,useSyncExternalStore } from 'react';
+import { useEffect,useMemo,useRef,useState,useSyncExternalStore } from 'react';
 import { collection,getDocFromServer,onSnapshot,orderBy,query,runTransaction,where,Timestamp } from 'firebase/firestore';
 import { signOut } from 'firebase/auth';
 import { canDo,collectCash,countStock,money,paidAmount,paymentRevisions,parseUnitCost,productReference,reportProfit,saleLines,storeDoc,type Product,type Stock,type Sale,type Payment } from '../../../packages/contracts/model';
@@ -23,7 +24,7 @@ import { Suppliers } from './Suppliers';
 import { Finances } from './Finances';
 import { Delivery } from './Delivery';
 import { CsvImport } from './CsvImport';
-import { addStockEntry,stockEntry,stockHeaders } from '../../../packages/contracts/inventory';
+import { addStockEntry,oldStockHeaders,stockEntry,stockHeaders } from '../../../packages/contracts/inventory';
 import { InvoiceSettings } from './MonthlyDocuments';
 import {activity,importantEvent} from '../../../packages/contracts/activity';
 import { printPage } from '../../../packages/contracts/pdfDelivery';
@@ -242,11 +243,12 @@ function Owner({session}:{session:Session}){
       setSuppliers(new Map(snapshot.docs.map(d=>[d.id,d.data().supplier])));
     });
   },[bid,route]);
+  const stockReferences=useMemo(()=>new Set(feed.products.map(p=>productReference(p).toLowerCase())),[feed.products]);
   const listing=(list:Product[],stocks=byId(feed.stocks))=>list.length?<div className="lines stock-picker">{[...list].sort((a,b)=>nameOrder.compare(a.name,b.name)).map(p=>{
     const s=stocks.get(p.id);
     const issue=!p.name||!p.price?'incomplete':suppliers&&!suppliers.get(p.id)?.trim()?'unsourced':'';
-    return <button key={p.id} className={'list-button stock-row '+issue} onClick={()=>{if(showDashboard)setStoreId(dashboardStoreId??'main');go('stock/'+p.id);}}><ItemImage className="stock-thumb" src={p.image} alt={p.name}/><span className="stock-main"><strong>{p.name||tr('Missing name')}</strong>{issue&&<small className="stock-issue">{tr(issue==='incomplete'?'Needs name or price · unavailable in Sales':'Missing supplier')}</small>}<br/><small>{[p.category,p.barcode].filter(Boolean).join(' · ')}</small></span>
-      <span className="stock-ref-col"><small>{tr('Reference')}</small><strong>{productReference(p)||'—'}</strong></span>
+    return <button key={p.id} className={'list-button stock-row '+issue} onClick={()=>{if(showDashboard)setStoreId(dashboardStoreId??'main');go('stock/'+p.id);}}><ItemImage className="stock-thumb" src={p.image} alt={p.name}/>
+      <span className="stock-ref-col"><small>{tr('Reference')}</small><strong>{productReference(p)||'—'}</strong></span><span className="stock-main"><strong>{p.name||tr('Missing name')}</strong>{issue&&<small className="stock-issue">{tr(issue==='incomplete'?'Needs name or price · unavailable in Sales':'Missing supplier')}</small>}<br/><small>{[p.category,p.barcode].filter(Boolean).join(' · ')}</small></span>
       <span className={'end '+(s&&s.quantity<=s.threshold?'warn':'')}><strong>{s?s.quantity+' '+tr('On hand').toLowerCase():'—'}</strong><br/><small>{tr(!p.name||!p.price?'Incomplete':!p.active?'Archived':!s?'No stock record':s.quantity===0?'Out':s.quantity<=s.threshold?'Low stock':'In stock')}</small></span></button>;
   })}</div>:<p className="empty">{tr("No products to show.")}</p>;
   const sales=(list:Sale[])=>list.length?<div className="lines">{list.map(s=><button key={s.id} className="list-button" onClick={()=>{setReceiptBack(route);go('sale/'+s.id);}}><span><strong>{s.name}</strong><br/><small>{refLabel(s.id)} · {tr(received(s)>=s.total?"Paid":received(s)>0?"Partially paid":"Unpaid")}</small></span><strong>{money(s.total,b)}</strong></button>)}</div>:<p className="empty">{tr("No sales to show.")}</p>;
@@ -270,9 +272,10 @@ function Owner({session}:{session:Session}){
     {route==='stock'&&<div className="module-heading stock-heading"><h1>{tr("Stock")}</h1>
       <div className="module-actions"><StockExport products={feed.products} stocks={inventory} bid={bid} exponent={b.exponent} ready={online&&!loading&&stockLocationReady} suppliers={suppliers}/><button onClick={()=>go('stock/import')}>{tr("Batch import")}</button>
         <button className="primary module-inline" onClick={()=>go('stock/new')}><Icon name="plus"/> {tr("Add item")}</button></div></div>}
-    {route==='stock/import'&&<CsvImport key={storeId} headers={stockHeaders} filename="ordo-stock-template.csv" store={storeId}
+    {route==='stock/import'&&<CsvImport key={storeId} headers={stockHeaders} oldHeaders={oldStockHeaders} filename="ordo-stock-template.csv" store={storeId}
       online={online} parse={cells=>stockEntry(cells,b.exponent)} save={(entry,key)=>addStockEntry(db,bid,user.uid,storeId,entry,key)}
-      help="Missing name or selling price keeps an item out of Sales. Missing supplier shows a warning. Blank costs, TVA, counts and thresholds default to zero."/>}
+      known={entry=>stockReferences.has(entry.reference.toLowerCase())}
+      help="Every row needs its own reference. A reference already in stock is skipped. Missing name or selling price keeps an item out of Sales. Missing supplier shows a warning. Blank costs, TVA, counts and thresholds default to zero."/>}
     {route==='stock'&&<div className="stack">
       <div className="form-fields"><label>{tr("Search by name or barcode")}<input ref={searchBox} type="search" value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.select();}}/></label>
       <label>{tr("Availability")}<select value={inventoryState} onChange={e=>setInventoryState(e.target.value)}>
@@ -331,13 +334,14 @@ function Owner({session}:{session:Session}){
     {route==='more'&&<div className="module-page settings-page"><div className="module-heading"><h1>{tr("Settings")}</h1></div>
       <section className="panel module-card"><label>{tr("Language")}<select value={language()} onChange={e=>setLanguage(e.target.value==='fr'?'fr':'en')}>
         <option value="en">English</option><option value="fr">Français</option>
-      </select></label></section>{isOwner&&<BusinessSettings session={session} online={online} notifications={<>
-        <button type="button" role="switch" aria-label={tr("Sales in inbox")} aria-checked={!mute} onClick={()=>setMute(!mute)}>{mute?tr("Show sales in inbox"):tr("Mute sales in inbox")}</button>
-        <StockAlertSettings session={session}/><AndroidAlerts session={session}/>
-      </>}/>}<section className="panel module-card"><h2>{tr("Business")}</h2><dl className="detail"><dt>{tr("Store")}</dt><dd>{b.storeName}</dd><dt>{tr("Currency")}</dt><dd>{b.currency}</dd><dt>{tr("Timezone")}</dt><dd>{b.timezone}</dd><dt>{tr("Role")}</dt><dd>{tr(isOwner?"Owner":"Manager")}</dd><dt>{tr("Account")}</dt><dd>{user.email}</dd></dl></section>
+      </select></label></section>
       <section className="panel module-card"><h2>{tr("Receipt printing")}</h2>
         <BillFormatSelect size={billSize} onChange={setBillSize}/><AutoPrintOption enabled={autoPrint} onChange={setAutoPrint}/>
         <p className="quiet">{tr("Saved for your account on this device.")}</p></section>
+      {isOwner&&<BusinessSettings session={session} online={online} notifications={<>
+        <button type="button" role="switch" aria-label={tr("Sales in inbox")} aria-checked={!mute} onClick={()=>setMute(!mute)}>{mute?tr("Show sales in inbox"):tr("Mute sales in inbox")}</button>
+        <StockAlertSettings session={session}/><AndroidAlerts session={session}/>
+      </>}/>}<section className="panel module-card"><h2>{tr("Business")}</h2><dl className="detail"><dt>{tr("Store")}</dt><dd>{b.storeName}</dd><dt>{tr("Currency")}</dt><dd>{b.currency}</dd><dt>{tr("Timezone")}</dt><dd>{b.timezone}</dd><dt>{tr("Role")}</dt><dd>{tr(isOwner?"Owner":"Manager")}</dd><dt>{tr("Account")}</dt><dd>{user.email}</dd></dl></section>
       {canManageBill&&<section className="panel module-card"><div className="module-card-heading"><Icon name="quote"/><h2>{tr("Bill creation studio")}</h2></div>
         <p className="quiet">{tr("Customize the printed bill layout, theme and elements for Small, Medium and Large formats.")}</p>
         <div className="module-actions"><button type="button" className="primary" onClick={()=>go('bill-studio')}>{tr("Open bill studio")}</button></div></section>}
@@ -368,6 +372,14 @@ function StockItem({item,stock,store,storeName,session,online,recent}:{item:Prod
   const task=useTask();
   const stale=base&&base.version!==(stock?.version??0);
   const changed=base&&(Number(quantity)!==base.quantity||Number(threshold)!==base.threshold||costInput.trim()!==''||base.version===0);
+  async function saveImage(image:string){
+    const product=storeDoc(db,session.bid,'products',item.id);
+    await runTransaction(db,async transaction=>{
+      const version=(await transaction.get(product)).data()?.version;
+      transaction.update(product,{image,version:version+1});
+      transaction.set(...activity(db,session.bid,session.user.uid,'Item edited',item.name||item.id,store));
+    });
+  }
   async function toggleArchive(){
     const product=storeDoc(db,session.bid,'products',item.id);
     await runTransaction(db,async transaction=>{
@@ -380,7 +392,7 @@ function StockItem({item,stock,store,storeName,session,online,recent}:{item:Prod
     });
     setNotice(item.active?'Item archived.':'Item restored.');
   }
-  return <div className="stack"><div className="stock-detail-head"><ItemImage className="item-detail-image" src={item.image} alt={item.name}/><div><h1>{item.name||tr('Missing name')}</h1>{item.barcode&&<BarcodeField initial={item.barcode} key={item.barcode} preview bid={session.bid} business={session.business} storeName={storeName} itemName={item.name} priceLabel={money(item.price,session.business)} reference={productReference(item)}/>}</div></div><p className="quiet">{[item.barcode,item.category,!item.name||!item.price?tr('Incomplete'):item.active?'Active':'Archived'].filter(Boolean).join(' · ')}</p>
+  return <div className="stack"><div className="stock-detail-head"><ItemPhoto src={item.image??''} alt={item.name} session={session} disabled={!online||task.busy} onChange={saveImage}/><div><h1>{item.name||tr('Missing name')}</h1>{item.barcode&&<BarcodeField initial={item.barcode} key={item.barcode} preview bid={session.bid} business={session.business} storeName={storeName} itemName={item.name} priceLabel={money(item.price,session.business)} reference={productReference(item)}/>}</div></div><p className="quiet">{[item.barcode,item.category,!item.name||!item.price?tr('Incomplete'):item.active?'Active':'Archived'].filter(Boolean).join(' · ')}</p>
     <dl className="detail"><dt>{tr("Reference")}</dt><dd>{productReference(item)||'—'}</dd><dt>{tr("On hand")}</dt><dd>{stock?stock.quantity+' '+item.unit:tr('No stock record')}</dd><dt>{tr("Low-stock threshold")}</dt><dd>{stock?.threshold??'—'}</dd><dt>{tr("Selling price")}</dt><dd>{money(item.price,session.business)}</dd><dt>{tr("Purchase price per unit")}</dt><dd>{unitCost===undefined?tr('Not recorded'):money(unitCost,session.business)}</dd></dl>
     {notice&&<p role="status" className="ok">{notice}</p>}
     {task.message&&!base&&<p className="error" role="alert">{tr(task.message)}</p>}

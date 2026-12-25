@@ -168,3 +168,12 @@ The limit is one SKU per sale. Secure onboarding, invitations, product and thres
 - "Start card payment" is an on-screen step: the cashier types the amount on the terminal. ORDO does not talk to the terminal.
 - Cheque, draft and transfer sales no longer need a customer name.
 - Checked with the rules tests, the register's Rust basket test, the hosted checkout against stubbed Firestore answers, and Chrome in both modes. No physical terminal was used, and the Windows app needs a new build.
+
+## 2026-12-25 · References, next codes and item images
+
+- Reference is the first CSV column and the first field of an item, and every item needs its own. The `references` collection reserves it, so two devices cannot save the same one. Items saved earlier keep theirs, or their barcode when they had none, and reserve it on their next edit.
+- A CSV row whose reference is already in stock is skipped and shown in the preview; it never changes the existing item. Files with the reference as last column still import.
+- Add item suggests the reference and barcode after the latest item's. `createdAt` on new items decides which is latest; before that, the highest code does.
+- The image is its own upload button in the item form and on the item page, with a remove button on its corner.
+- Receipt format and the print-after-sale checkbox moved to the top of Settings.
+- Checked with the rules tests and in Chrome, desktop and phone, with a stubbed image upload.

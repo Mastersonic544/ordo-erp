@@ -16,7 +16,9 @@ export type WorkerJob='cashier'|'manager'|'manufacturer'|'delivery';
 export const workerPresets:Record<WorkerJob,WorkerTask[]>={cashier:[...registerTasks],manager:[...workerTasks],manufacturer:['manufacturing'],delivery:['delivery']};
 export type Membership = {role:'owner'|'cashier'; active:boolean; register:string; store?:string; job?:WorkerJob; tasks?:WorkerTask[]; name?:string};
 export const canDo=(membership:Membership,task:WorkerTask)=>membership.role==='owner'||(membership.tasks??workerPresets.cashier).includes(task);
-export type Product = {id:string; name:string; sku:string; reference?:string; barcode:string; category:string; unit:string; price:number; active:boolean; version:number; vatRateBps?:number; image?:string};
+export type Product = {id:string; name:string; sku:string; reference?:string; barcode:string; category:string; unit:string; price:number; active:boolean; version:number; vatRateBps?:number; image?:string; createdAt?:Timestamp};
+// Rules build the same key, and a document name cannot hold a slash.
+export const referenceKey=(reference:string)=>reference.trim().toLowerCase().replaceAll('/','|');
 export const productReference=(p:{reference?:string;barcode?:string;sku?:string})=>p.reference?.trim()||p.barcode?.trim()||p.sku?.trim()||'';
 export type Stock = {id:string; costRef?:string; quantity:number; threshold:number; version:number};
 export type SaleLine = {product:string; costRef?:string; name:string; quantity:number; price:number; productVersion:number; low:boolean; vatRateBps?:number; vatAmount?:number; discount?:number};

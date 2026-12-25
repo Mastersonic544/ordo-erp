@@ -251,14 +251,33 @@ service cloud.firestore {
         allow get, list: if canReadCatalog();
         allow create: if canManageCatalog() && id(pid) && validProduct()
           && pid == 'sku_' + request.resource.data.sku
+          && request.resource.data.reference is string && request.resource.data.reference.matches('.*[^ ]+.*') && timestamp(request.resource.data.createdAt)
+          && claimsReference(pid)
           && (request.resource.data.barcode == '' || newInBatch(path('barcodes', request.resource.data.barcode.lower()))
             && getAfter(path('barcodes', request.resource.data.barcode.lower())).data.product == pid);
         allow update: if canManageCatalog() && validProduct()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','reference','category','price','active','version','vatRateBps','barcode','image'])
+          && (referenceKey(request.resource.data) == referenceKey(resource.data) || (request.resource.data.reference.matches('.*[^ ]+.*') && claimsReference(pid)
+            && (referenceKey(resource.data) == '' || !existsAfter(path('references',referenceKey(resource.data))))))
           && (request.resource.data.barcode.lower() == resource.data.barcode.lower()
             || ((resource.data.barcode == '' || !existsAfter(path('barcodes',resource.data.barcode.lower())))
               && (request.resource.data.barcode == '' || (newInBatch(path('barcodes',request.resource.data.barcode.lower()))
                 && getAfter(path('barcodes',request.resource.data.barcode.lower())).data.product == pid))));
+      }
+      function referenceKey(product) {
+        return product.get('reference','').lower().replace('/','|');
+      }
+      function claimsReference(pid) {
+        let key = referenceKey(request.resource.data);
+        return newInBatch(path('references',key)) && getAfter(path('references',key)).data.product == pid;
+      }
+      match /references/{key} {
+        allow get: if canManageCatalog();
+        allow create: if canManageCatalog() && request.resource.data.keys().hasOnly(['product'])
+          && id(request.resource.data.product) && existsAfter(path('products', request.resource.data.product))
+          && referenceKey(getAfter(path('products', request.resource.data.product)).data) == key;
+        allow delete: if canManageCatalog() && id(resource.data.product)
+          && referenceKey(getAfter(path('products', resource.data.product)).data) != key;
       }
       match /barcodes/{barcode} {
         allow get: if canManageCatalog();
@@ -270,7 +289,7 @@ service cloud.firestore {
       }
       function validProduct() {
         let p = request.resource.data;
-        return p.keys().hasOnly(['name','sku','reference','barcode','category','unit','price','active','version','vatRateBps','image'])
+        return p.keys().hasOnly(['name','sku','reference','barcode','category','unit','price','active','version','vatRateBps','image','createdAt'])
           && p.name is string && p.name.size() <= 120
           && (!('image' in p) || (p.image is string && p.image.size() <= 500 && (p.image == '' || p.image.matches('https://res.cloudinary.com/.*'))))
           && (!('reference' in p) || (p.reference is string && p.reference.size() <= 120))

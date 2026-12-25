@@ -82,11 +82,12 @@ export function Scanner({onFound,continuous=true,autoStart=false}:{onFound:(valu
   </div>;
 }
 
-type LabelProps={initial?:string;preview?:boolean;itemName?:string;priceLabel?:string;reference?:string;bid:string;business:Business;storeName?:string};
+type LabelProps={initial?:string;suggested?:string;preview?:boolean;itemName?:string;priceLabel?:string;reference?:string;bid:string;business:Business;storeName?:string};
 const cleanText=(value:string)=>value.trim();
 
-export function BarcodeField({initial='',preview=false,itemName='',priceLabel='',reference='',bid,business,storeName}:LabelProps){
-  const [code,setCode]=useState(initial),[open,toggle]=useState(preview),[format,choose]=useState<BarcodeFormat>('CODE128');
+export function BarcodeField({initial='',suggested='',preview=false,itemName='',priceLabel='',reference='',bid,business,storeName}:LabelProps){
+  const [typed,setCode]=useState(initial||undefined),[open,toggle]=useState(preview),[format,choose]=useState<BarcodeFormat>('CODE128');
+  const code=typed??suggested;
   const template=useBarcodeTemplate(bid);
   const hasCode=code.trim().length>0;
   const issue=hasCode?barcodeIssue(code,format):'';
@@ -120,7 +121,7 @@ export function BarcodeField({initial='',preview=false,itemName='',priceLabel=''
     img.src=canvas.toDataURL('image/png');
   }
   return <div className="barcode-field">
-    {!preview&&<div className="barcode-entry"><label>{tr('Barcode')}<input name="barcode" value={code} maxLength={80} pattern={String.raw`[A-Za-z0-9_\-]+`} onChange={e=>setCode(e.target.value.trim())}/></label>
+    {!preview&&<div className="barcode-entry"><label>{tr('Barcode')}<input name="barcode" value={code} maxLength={80} pattern={String.raw`[A-Za-z0-9_\-]+`} onFocus={e=>e.target.select()} onChange={e=>setCode(e.target.value.trim())}/></label>
       <div className="barcode-entry-actions">
         {hasCode?<button type="button" className="barcode-print-icon" title={tr('Print label')} aria-label={tr('Print label')} onClick={()=>{if(valid)void print();else toggle(true);}}><Printer/></button>:
           <button type="button" title={tr('Barcode tools')} aria-label={tr('Barcode tools')} aria-expanded={open} onClick={()=>toggle(!open)}><Camera/></button>}

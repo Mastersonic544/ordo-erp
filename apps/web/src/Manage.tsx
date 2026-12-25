@@ -1,18 +1,17 @@
 import {BarcodeField} from '../../../packages/contracts/Barcode';
-import {ItemImage} from '../../../packages/contracts/ItemImage';
-import {uploadItemImage} from '../../../packages/contracts/cloudinary';
+import {ItemPhoto} from './ItemPhoto';
 import { tr } from '../../../packages/contracts/language';
 import { isTauri } from '@tauri-apps/api/core';
-import { useEffect,useState,type FormEvent } from 'react';
+import { useEffect,useMemo,useState,type FormEvent } from 'react';
 import { deleteApp,initializeApp } from 'firebase/app';
 import { createUserWithEmailAndPassword,deleteUser,inMemoryPersistence,sendPasswordResetEmail,setPersistence,signInWithEmailAndPassword } from 'firebase/auth';
 import { collection,getDocFromServer,onSnapshot,runTransaction,writeBatch } from 'firebase/firestore';
-import { makeAuth,parseMoney,storeDoc,tokens,usingEmulators,workerTasks,workerPresets,type Product,type Membership,type WorkerTask,type WorkerJob } from '../../../packages/contracts/model';
+import { makeAuth,parseMoney,productReference,referenceKey,storeDoc,tokens,usingEmulators,workerTasks,workerPresets,type Product,type Membership,type WorkerTask,type WorkerJob } from '../../../packages/contracts/model';
 import { auth,db,Icon,useTask,type Session } from '../../../packages/contracts/ui';
 import { parseVatRate,tunisiaVatRates } from '../../../packages/contracts/vat';
 import {activity,importantEvent} from '../../../packages/contracts/activity';
 import {SupplierInput} from './Suppliers';
-import {addStockEntry,stockEntry} from '../../../packages/contracts/inventory';
+import {addStockEntry,nextCode,stockEntry} from '../../../packages/contracts/inventory';
 
 type Store = {id:string;name:string};
 type Cashier = Membership&{id:string;email?:string;name?:string};
@@ -33,7 +32,7 @@ function WorkerPermissions({member}:{member?:Membership}){
   </>;
 }
 
-export function Manage({session,stores,mode,item,initialStore='main',online,staffId,onStore,onStaff}:{session:Session;stores:Store[];products:Product[];mode:'item'|'manage'|'staff';item?:Product;initialStore?:string;online:boolean;staffId?:string;onStore?:(id:string)=>void;onStaff?:(id:string)=>void}){
+export function Manage({session,stores,products,mode,item,initialStore='main',online,staffId,onStore,onStaff}:{session:Session;stores:Store[];products:Product[];mode:'item'|'manage'|'staff';item?:Product;initialStore?:string;online:boolean;staffId?:string;onStore?:(id:string)=>void;onStaff?:(id:string)=>void}){
   const task=useTask();
   const [notice,setNotice]=useState('');
   const configuredVat=item?.vatRateBps;
@@ -41,7 +40,10 @@ export function Manage({session,stores,mode,item,initialStore='main',online,staf
     tunisiaVatRates.some(rate=>rate*100===configuredVat)?String(configuredVat/100):'custom');
   const {bid,business}=session;
   const [nameInput,setNameInput]=useState(item?.name??'');
-  const [referenceInput,setReferenceInput]=useState(item?.reference??'');
+  const [typedReference,setReferenceInput]=useState<string>();
+  // An older item without a reference keeps the barcode it was shown under.
+  const suggested=useMemo(()=>mode==='item'&&online?{reference:nextCode(products,'reference'),barcode:nextCode(products,'barcode')}:{reference:'',barcode:''},[mode,online,products]);
+  const referenceInput=typedReference??(item?.reference||item?.barcode||suggested.reference);
   const [priceInput,setPriceInput]=useState(item?.price?(item.price/10**business.exponent).toFixed(business.exponent):'');
   const [image,setImage]=useState(item?.image??'');
   const [uploading,setUploading]=useState(false);
@@ -69,26 +71,19 @@ export function Manage({session,stores,mode,item,initialStore='main',online,staf
     void task.run(async()=>{
       setNotice('');
       setNotice(await action(data));
-      if(!item&&!staffId){form.reset();setVatChoice('');if(mode==='item'){setNameInput('');setReferenceInput('');setPriceInput('');setImage('');setAdded(count=>count+1);}}
+      if(!item&&!staffId){form.reset();setVatChoice('');if(mode==='item'){setNameInput('');setReferenceInput(undefined);setPriceInput('');setImage('');setAdded(count=>count+1);}}
     });
   }
   const value=(data:FormData,name:string)=>String(data.get(name)??'').trim();
-  async function chooseImage(file:File){
-    setUploading(true);setNotice('');
-    try{
-      const token=await session.user.getIdToken();
-      const url=await uploadItemImage(file,token,bid);
-      setImage(url);setNotice('Image uploaded.');
-    }catch(error){setNotice(error instanceof Error?error.message:'The image upload failed.');}
-    finally{setUploading(false);}
-  }
   const locationField=(initial=initialStore)=> <label>{tr("Store")}<select name="store" defaultValue={initial}>{locations.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>;
   async function addItem(data:FormData) {
     const field=(name:string)=>value(data,name);
     const supply=field('supplier');
     const rate=field('vatChoice');
     const reference=field('reference');
-    if(reference.length>120)throw Error('Reference: maximum 120 characters.');
+    if(!reference||reference.length>120)throw Error('Enter a reference of up to 120 characters.');
+    const key=referenceKey(reference),ownKey=referenceKey(item?.reference??'');
+    if(key!==ownKey&&products.some(p=>p.id!==item?.id&&referenceKey(productReference(p))===key))throw Error('This reference already belongs to another item.');
     if(!rate&&!item)throw Error('Choose a TVA rate.');
     if(item){
       const vat=rate?{vatRateBps:parseVatRate(rate==='custom'?field('customVat'):rate)}:{};
@@ -105,8 +100,14 @@ export function Manage({session,stores,mode,item,initialStore='main',online,staf
         const oldRef=changed&&previous?storeDoc(db,bid,'barcodes',previous.toLowerCase()):undefined;
         const existing=codeRef?await t.get(codeRef):undefined;
         const old=oldRef?await t.get(oldRef):undefined;
+        const owned=storeDoc(db,bid,'references',key),owner=await t.get(owned);
+        const oldOwned=ownKey&&ownKey!==key?storeDoc(db,bid,'references',ownKey):undefined,oldOwner=oldOwned?await t.get(oldOwned):undefined;
+        if(key!==ownKey&&owner.exists())throw Error('This reference already belongs to another item.');
         if(existing?.exists()&&existing.data()?.product!==item.id)throw Error('This barcode already belongs to another item.');
         const active=data.get('active')==='on';
+        // Items saved before references were unique claim theirs on the next edit.
+        if(!owner.exists())t.set(owned,{product:item.id});
+        if(oldOwned&&oldOwner?.data()?.product===item.id)t.delete(oldOwned);
         if(codeRef)t.set(codeRef,{product:item.id});
         if(oldRef&&old?.exists()&&old.data()?.product===item.id)t.delete(oldRef);
         t.update(ref,{name,reference,barcode,category:field('category'),price,...vat,active,image,version:item.version+1});
@@ -117,8 +118,8 @@ export function Manage({session,stores,mode,item,initialStore='main',online,staf
       });
       return 'Item updated.';
     }
-    const entry=stockEntry([field('name'),field('category'),supply,field('price'),field('unitCost'),
-      rate==='custom'?field('customVat'):rate,field('quantity'),field('threshold'),field('barcode'),reference],business.exponent);
+    const entry=stockEntry([reference,field('name'),field('category'),supply,field('price'),field('unitCost'),
+      rate==='custom'?field('customVat'):rate,field('quantity'),field('threshold'),field('barcode')],business.exponent);
     await addStockEntry(db,bid,session.user.uid,field('store'),{...entry,image});
     return 'Item added.';
   }
@@ -230,21 +231,14 @@ export function Manage({session,stores,mode,item,initialStore='main',online,staf
     <div className={mode==='item'?'item-editor':'stack management-directory'}>
     {mode==='item'?<form className="panel module-card module-form item-form" onSubmit={e=>submit(e,addItem)}>
       <fieldset><legend>{tr("Item details")}</legend><div className="item-fields">
-        <label className="item-name">{tr("Item name")}<input name="name" maxLength={120} value={nameInput} onChange={event=>setNameInput(event.target.value)} required/></label>
-        <label>{tr("Reference")}<input name="reference" maxLength={120} value={referenceInput} onChange={event=>setReferenceInput(event.target.value)} placeholder={tr('Optional item reference')}/></label>
-        <label>{tr("Category")}<input name="category" maxLength={80} defaultValue={item?.category}/></label>
-        <BarcodeField key={added} initial={item?.barcode} bid={bid} business={business} storeName={locations.find(store=>store.id===initialStore)?.name} itemName={nameInput} priceLabel={priceInput.trim()?priceInput.trim()+' '+business.currency:''} reference={referenceInput}/>
-        <div className="item-image-field">
-          <ItemImage className="item-upload-preview" src={image} alt={nameInput}/>
-          <div className="stack item-image-controls">
-            <label>{tr("Item image")}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={uploading||task.busy} onChange={event=>{
-              const file=event.target.files?.[0];event.target.value='';if(file)void chooseImage(file);
-            }}/></label>
-            {image&&<button type="button" onClick={()=>setImage('')}>{tr("Remove image")}</button>}
-            {uploading&&<small>{tr("Uploading image…")}</small>}
-          </div>
+        <div className="item-identity">
+          <ItemPhoto src={image} alt={nameInput} session={session} disabled={task.busy} onChange={setImage} onBusy={setUploading}/>
+          <label>{tr("Reference")}<input name="reference" maxLength={120} value={referenceInput} onFocus={event=>event.target.select()} onChange={event=>setReferenceInput(event.target.value)} required/></label>
+          <label>{tr("Item name")}<input name="name" maxLength={120} value={nameInput} onChange={event=>setNameInput(event.target.value)} required/></label>
         </div>
+        <label>{tr("Category")}<input name="category" maxLength={80} defaultValue={item?.category}/></label>
         <SupplierInput bid={bid} key={supplier===undefined?'loading':'supplier'} value={supplier} disabled={supplier===undefined}/>
+        <BarcodeField key={added} initial={item?.barcode} suggested={item?'':suggested.barcode} bid={bid} business={business} storeName={locations.find(store=>store.id===initialStore)?.name} itemName={nameInput} priceLabel={priceInput.trim()?priceInput.trim()+' '+business.currency:''} reference={referenceInput}/>
       </div></fieldset>
       <fieldset><legend>{tr("Pricing and TVA")}</legend><div className="item-fields">
         <label>{tr("Selling price (TTC)")} ({business.currency})<input name="price" inputMode="decimal" value={priceInput} onChange={event=>setPriceInput(event.target.value)} required/></label>

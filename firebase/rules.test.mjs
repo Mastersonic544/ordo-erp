@@ -7,7 +7,7 @@ import { checkout, propose, redeem, countStock, items, sellBasket, collectCash, 
 import { saveCustomer } from '../packages/contracts/customers.ts';
 import { convertQuote,saveQuote } from '../packages/contracts/quotes.ts';
 import { csvImportId,readTemplate } from '../packages/contracts/csv.ts';
-import { addMaterialEntry,addStockEntry,materialEntry,materialHeaders,stockEntry,stockHeaders } from '../packages/contracts/inventory.ts';
+import { addMaterialEntry,addStockEntry,materialEntry,materialHeaders,nextCode,oldStockHeaders,stockEntry,stockHeaders } from '../packages/contracts/inventory.ts';
 
 let env, owner, cashier, second;
 const tenant = 'atlas';
@@ -42,6 +42,14 @@ test('A01 isolates tenants and prevents self-escalation and unauthorized profile
   await assertFails(getDoc(ref(cashier,'members','owner')));
   await assertFails(setDoc(ref(owner,'stocks','coffee','other'),{quantity:100}));
 });
+
+// Every item owns its reference.
+function newProduct(id,data){
+  const batch=writeBatch(owner);
+  batch.set(ref(owner,'references',data.sku.toLowerCase()),{product:id});
+  batch.set(ref(owner,'products',id),{...data,reference:data.sku,createdAt:serverTimestamp()});
+  return batch.commit();
+}
 
 test('A02–A05 checkout is atomic, retries are idempotent, and crossing is emitted once', async () => {
   await checkout(cashier,tenant,'cashier','01','TND',cart('cash'),'cash',15000);
@@ -95,7 +103,7 @@ test('basket checkout scopes stock by store, commits five distinct lines, and co
   await setDoc(ref(owner,'members','cashier2'),{role:'cashier',active:true,store:'branch',register:'02',email:'cashier2@ordo.test'});
   const products = ['card','bag','wrap','frame','ribbon'].map(product=>({product,quantity:1,price:1000,version:1}));
   for(const {product} of products){
-    await setDoc(ref(owner,'products','sku_'+product.toUpperCase()),{name:product,sku:product.toUpperCase(),version:1,price:1000,active:true,barcode:'',category:'Gift',unit:'each'});
+    await newProduct('sku_'+product.toUpperCase(),{name:product,sku:product.toUpperCase(),version:1,price:1000,active:true,barcode:'',category:'Gift',unit:'each'});
     await setDoc(stockDoc(owner,tenant,'branch','sku_'+product.toUpperCase()),{quantity:2,threshold:1,version:1});
   }
   const lines = products.map(line=>({...line,product:'sku_'+line.product.toUpperCase()}));
@@ -121,7 +129,8 @@ test('basket checkout scopes stock by store, commits five distinct lines, and co
   assert.equal((await data('payments',unpaid.id)).recordedBy,'cashier2');
   assert.equal((await data('payments',unpaid.id)).amount,5000);
   const barcode = writeBatch(owner);
-  barcode.set(ref(owner,'products','sku_BOOK'),{name:'Gift book',sku:'BOOK',barcode:'GiftBook',category:'Gift',unit:'each',price:2400,active:true,version:1});
+  barcode.set(ref(owner,'references','book'),{product:'sku_BOOK'});
+  barcode.set(ref(owner,'products','sku_BOOK'),{name:'Gift book',sku:'BOOK',reference:'BOOK',createdAt:serverTimestamp(),barcode:'GiftBook',category:'Gift',unit:'each',price:2400,active:true,version:1});
   barcode.set(ref(owner,'barcodes','giftbook'),{product:'sku_BOOK'});
   barcode.set(stockDoc(owner,tenant,'branch','sku_BOOK'),{quantity:3,threshold:1,version:1});
   await barcode.commit();
@@ -196,7 +205,7 @@ test('checkout snapshots TVA, protects the original rate, and rejects a forged t
   const id='sku_TAX';
   const product=ref(owner,'products',id);
   const branch='branch';
-  await setDoc(product,{name:'Gift',sku:'TAX',barcode:'',category:'Gift',unit:'each',price:11900,active:true,version:1,vatRateBps:1900});
+  await newProduct(id,{name:'Gift',sku:'TAX',barcode:'',category:'Gift',unit:'each',price:11900,active:true,version:1,vatRateBps:1900});
   const initial=writeBatch(owner);
   initial.set(ref(owner,'stockCosts','tax-cost'),{product:id,store:branch,unitCost:5000});
   initial.set(stockDoc(owner,tenant,branch,id),{quantity:5,threshold:0,version:1,costRef:'tax-cost'});
@@ -303,7 +312,7 @@ test('a manufacturer posts a mixed-unit run only at their assigned store',async(
   const user='maker1',product='sku_BATCH_TEST',store='main';
   await setDoc(ref(owner,'members',user),{role:'cashier',job:'manufacturer',email:'maker@example.test',active:true,store,register:'M1',tasks:['manufacturing']});
   const maker=env.authenticatedContext(user).firestore();
-  await setDoc(ref(owner,'products',product),{name:'Test packets',sku:'BATCH_TEST',barcode:'',category:'',unit:'each',price:100,active:true,version:1});
+  await newProduct(product,{name:'Test packets',sku:'BATCH_TEST',barcode:'',category:'',unit:'each',price:100,active:true,version:1});
   for(const [id,name,unit,cost,quantity,customUnit] of [
     ['test_sugar','Test sugar','kg',2400,3000,undefined],['test_paper','Test paper','custom',4200,2000,'spool'],
   ]){
@@ -410,7 +419,7 @@ test('Delivery workers only see their assignments and can move them through vali
 });
 
 test('CSV templates preserve Excel row numbers and import valid stock and material rows once',async()=>{
-  const csv='\uFEFF'+stockHeaders.join(';')+'\r\n"Tea; \u00e9dition";Drinks;;2,500;1,250;19;3;0;;"=""0070"""\r\n;Food;NULL;NULL;1;0;5;1;001234567890;NULL\r\n';
+  const csv='\uFEFF'+stockHeaders.join(';')+'\r\n"=""0070""";"Tea; \u00e9dition";Drinks;;2,500;1,250;19;3;0;\r\nR/1;;Food;NULL;NULL;1;0;5;1;001234567890\r\n';
   const [row,missing]=readTemplate(csv,stockHeaders);
   assert.equal(row.line,2);
   assert.equal(missing.line,3);
@@ -431,8 +440,8 @@ test('CSV templates preserve Excel row numbers and import valid stock and materi
   assert.equal(item.name,'Tea; \u00e9dition');
   assert.equal(item.price,2500);
   assert.equal(item.reference,'0070');
-  assert.equal('reference' in incomplete,false);
-  assert.equal(stockEntry(missing.cells.slice(0,9),3).barcode,'001234567890');
+  assert.throws(()=>stockEntry(['','No reference','','','1','1','0','1','0',''],3),/reference: required/);
+  assert.equal(readTemplate(oldStockHeaders.join(';')+'\nOld;;;1;1;0;1;0;;77',oldStockHeaders)[0].cells.at(-1),'77');
   assert.equal(item.unitCost,1250);
   const itemId=await csvImportId('main',item);
   await assertFails(addStockEntry(cashier,tenant,'cashier','main',item,itemId));
@@ -457,7 +466,7 @@ test('managers add, rename, and rebarcode store items without owner-only access'
   const managerId='manager-one';
   await setDoc(ref(owner,'members',managerId),{role:'cashier',job:'manager',name:'Store manager',email:'manager@ordo.test',active:true,store:'branch',register:'M1',tasks:['sales','customers','quotes','manufacturing','delivery']});
   const manager=env.authenticatedContext(managerId).firestore();
-  const entry=stockEntry(['Manager item','Gift','First supplier','2.500','1.000','19','3','1','MGR-001'],3);
+  const entry=stockEntry(['MGR/1','Manager item','Gift','First supplier','2.500','1.000','19','3','1','MGR-001'],3);
   await assertFails(addStockEntry(second,tenant,'cashier2','branch',entry,'manager-create'));
   await assertFails(addStockEntry(manager,tenant,managerId,'main',entry,'manager-main'));
   assert.equal(await addStockEntry(manager,tenant,managerId,'branch',entry,'manager-create'),true);
@@ -567,4 +576,35 @@ test('card payments cover all or part of a sale and store the cash part once',as
     if(advanced)assert.equal((await transfer()).channel,'transfer');
     else await assertFails(transfer());
   }
+});
+
+test('a reference belongs to one item and the next code follows the latest item',async()=>{
+  const entry=(reference,barcode)=>stockEntry([reference,'Item '+reference,'','','1','1','0','1','0',barcode],3);
+  const add=(reference,barcode,key)=>addStockEntry(owner,tenant,'owner','main',entry(reference,barcode),key);
+  assert.equal(await add('A/09','900','REFA'),true);
+  assert.equal(await add('A/09','900','REFA'),false);
+  await assert.rejects(add('a/09','901','REFB'),/reference already belongs/);
+  assert.equal(await add('A/10','901','REFB'),true);
+  const a=ref(owner,'products','sku_REFA'),key=name=>ref(owner,'references',name);
+  // Without the matching reference document, neither a new item nor a changed reference is accepted.
+  await assertFails(setDoc(ref(owner,'products','sku_REFC'),{name:'C',sku:'REFC',reference:'A/11',barcode:'',category:'',unit:'each',price:1,active:true,version:1,createdAt:serverTimestamp()}));
+  await assertFails(updateDoc(a,{reference:'A/10',version:2}));
+  await assertFails(updateDoc(a,{reference:'',version:2}));
+  await assertFails(deleteDoc(key('a|09')));
+  await assertFails(setDoc(key('a|12'),{product:'sku_REFA'}));
+  await assertFails(updateDoc(a,{createdAt:serverTimestamp(),version:2}));
+  const stale=writeBatch(owner);
+  stale.set(key('a|12'),{product:'sku_REFA'});stale.update(a,{reference:'A/12',version:2});
+  await assertFails(stale.commit());
+  const move=writeBatch(owner);
+  move.set(key('a|12'),{product:'sku_REFA'});move.delete(key('a|09'));move.update(a,{reference:'A/12',version:2});
+  await move.commit();
+  await updateDoc(a,{price:2000,version:3});
+  const item=(reference,barcode,at)=>({id:reference,reference,barcode,createdAt:at&&{toMillis:()=>at}});
+  assert.equal(nextCode([],'reference'),'1001');
+  assert.equal(nextCode([item('REF-009','5',2),item('REF-900','6',1)],'reference'),'REF-010');
+  assert.equal(nextCode([item('8',''),item('10','0099'),item('9','')],'reference'),'11');
+  assert.equal(nextCode([item('8',''),item('10','0099'),item('9','')],'barcode'),'0100');
+  assert.equal(nextCode([item('1','7',5),item('2','6',1)],'reference'),'3');
+  assert.equal(nextCode([item('MUG','',1)],'reference'),'MUG-1');
 });

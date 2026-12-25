@@ -3,13 +3,13 @@ import {csvImportId,readTemplate} from '../../../packages/contracts/csv';
 import {tr} from '../../../packages/contracts/language';
 import {explain,Icon} from '../../../packages/contracts/ui';
 
-type CsvEntry={name:string};
+type CsvEntry={name:string;reference?:string;barcode?:string};
 type Checked<T>={line:number;values:T};
 type TemplateBridge={saveCsv?:(name:string,contents:string)=>void};
 
-export function CsvImport<T extends CsvEntry>({headers,filename,store,online,parse,save,help}:{
-  headers:readonly string[];filename:string;store:string;online:boolean;help:string;
-  parse:(cells:string[])=>T;save:(entry:T,id:string)=>Promise<boolean>;
+export function CsvImport<T extends CsvEntry>({headers,oldHeaders,filename,store,online,parse,save,known,help}:{
+  headers:readonly string[];oldHeaders?:readonly string[];filename:string;store:string;online:boolean;help:string;
+  parse:(cells:string[])=>T;save:(entry:T,id:string)=>Promise<boolean>;known?:(entry:T)=>boolean;
 }){
   const [rows,setRows]=useState<Checked<T>[]>([]);
   const [errors,setErrors]=useState<string[]>([]);
@@ -37,22 +37,22 @@ export function CsvImport<T extends CsvEntry>({headers,filename,store,online,par
       let content;
       try{content=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}
       catch{throw Error('Save the file as CSV UTF-8 in Excel and load it again.');}
-      // Stock files saved from older templates end at an earlier column.
-      const stock=headers.at(-1)==='reference',lastColumn=content.split(/\r?\n/,1)[0].split(/[;,]/).at(-1)?.trim();
-      const columns=stock&&['low_stock_threshold','barcode'].includes(lastColumn??'')?headers.slice(0,headers.indexOf(lastColumn!)+1):headers;
-      const data=readTemplate(content,columns);
+      const stock=!!oldHeaders,old=stock&&content.split(/\r?\n/,1)[0].split(/[;,]/).at(-1)?.trim()===oldHeaders.at(-1);
+      const data=readTemplate(content,old?oldHeaders:headers);
       if(version!==pendingRead.current)return;
       const next:Checked<T>[]=[],problems:string[]=[];
       const seen=new Map<string,number>();
       for(const row of data){
         try{
-          if(row.cells.length!==columns.length)throw Error('Use the same number of columns as the template.');
+          if(row.cells.length!==headers.length)throw Error('Use the same number of columns as the template.');
           const nullIndex=row.cells.findIndex(cell=>/^null$/i.test(cell));
           if(!stock&&nullIndex>=0)throw Error(headers[nullIndex]+': replace NULL with a value or leave an optional field blank.');
           if(row.cells.every(v=>!v||/^null$/i.test(v)))continue;
-          const values=parse(row.cells);
-          const code=(values as CsvEntry&{barcode?:string}).barcode?.toLowerCase();
-          if(code){if(seen.has(code))throw Error('Duplicate barcode · '+seen.get(code));seen.set(code,row.line);}
+          const values=parse(old?[row.cells.at(-1)!,...row.cells.slice(0,-1)]:row.cells);
+          for(const field of ['reference','barcode'] as const){
+            const code=values[field]&&field+':'+values[field].toLowerCase();
+            if(code){if(seen.has(code))throw Error('Duplicate '+field+' · '+seen.get(code));seen.set(code,row.line);}
+          }
           const serialized=JSON.stringify(values),previous=seen.get(serialized);
           if(previous!==undefined)throw Error('Duplicates line '+previous+'.');
           seen.set(serialized,row.line);
@@ -70,17 +70,18 @@ export function CsvImport<T extends CsvEntry>({headers,filename,store,online,par
     try{
       for(const row of rows){
         try{
-          if(await save(row.values,await csvImportId(store,row.values)))added++;
+          if(!known?.(row.values)&&await save(row.values,await csvImportId(store,row.values)))added++;
           setDone(++processed);
         }catch(error){
           setMessage(tr("Import stopped at line")+' '+row.line+' · '+tr(explain(error))+' '+tr("Reload the same CSV to retry. Previously imported rows will be skipped."));
           return;
         }
       }
-      setMessage(tr("Rows added")+ ' '+added+' · '+tr("Already imported")+' '+(processed-added));
+      setMessage(tr("Rows added")+ ' '+added+' · '+tr(known?"Already in stock, skipped":"Already imported")+' '+(processed-added));
       setRows([]);setChecked(false);
     }finally{setBusy(false);}
   }
+  const fresh=rows.filter(row=>!known?.(row.values)).length;
   return <section className="panel module-card stack csv-panel">
     <h2>{tr("Batch import")}</h2>
     <p className="quiet">{tr("Fill in the template in Excel, keep the header unchanged, and save it as CSV UTF-8.")}</p>
@@ -96,9 +97,9 @@ export function CsvImport<T extends CsvEntry>({headers,filename,store,online,par
       <ul>{errors.map((error,index)=><li key={index}>{error}</li>)}</ul>
     </div>}
     {checked&&!errors.length&&<div className="stack">
-      <p role="status">{rows.length} {tr("rows ready to import")}</p>
-      <ul className="csv-preview">{rows.map(row=><li key={row.line}>{row.line} · {row.values.name||tr('Missing name')}</li>)}</ul>
-      <button className="primary" type="button" disabled={busy||!online} onClick={()=>void importRows()}><Icon name="plus"/> {tr("Import rows")}</button>
+      <p role="status">{fresh} {tr("rows ready to import")}</p>
+      <ul className="csv-preview">{rows.map(row=><li key={row.line}>{row.values.reference??row.line} · {row.values.name||tr('Missing name')}{known?.(row.values)&&' · '+tr('Already in stock, skipped')}</li>)}</ul>
+      <button className="primary" type="button" disabled={busy||!online||!fresh} onClick={()=>void importRows()}><Icon name="plus"/> {tr("Import rows")}</button>
     </div>}
     {busy&&<p role="status">{tr("Rows processed")} {done}/{rows.length}</p>}
     {message&&<p role="status">{message}</p>}

@@ -10,7 +10,7 @@ call npx tsc >> %LOG% 2>&1 || goto failed
 call npm run build:web >> %LOG% 2>&1 || goto failed
 echo Pushing to GitHub main...
 git add -A >> %LOG% 2>&1 || goto failed
-git diff --cached --quiet || git commit -m "Add card payments, part cash part card, and a weekly Finances filter" >> %LOG% 2>&1 || goto failed
+git diff --cached --quiet || git commit -m "Make references unique and first, suggest the next codes, and edit images in place" >> %LOG% 2>&1 || goto failed
 git push origin main >> %LOG% 2>&1 || goto failed
 echo PUSHED >> %LOG%
 echo Publishing the database rules...

@@ -1,7 +1,7 @@
 import {useState} from 'react';
 import {getDocFromServer} from 'firebase/firestore';
 import {db} from '../../../packages/contracts/ui';
-import {storeDoc,type Product,type Stock} from '../../../packages/contracts/model';
+import {productReference,storeDoc,type Product,type Stock} from '../../../packages/contracts/model';
 import {stockHeaders} from '../../../packages/contracts/inventory';
 import {tr} from '../../../packages/contracts/language';
 
@@ -22,16 +22,17 @@ export function StockExport({products,stocks,suppliers,bid,exponent,ready}:{
       const decimal=(n:number,digits:number)=>n.toFixed(digits).replace('.',comma?',':'.');
       const amount=(n:number)=>decimal(n/10**exponent,exponent);
       const inventory=new Map(stocks.map(s=>[s.id,s]));
+      const order=new Intl.Collator('en',{numeric:true}),rows=[...products].sort((a,b)=>order.compare(productReference(a),productReference(b)));
+      // Only literal digits may enter an Excel text expression.
+      const codeCell=(code:string)=>/^\d+$/.test(code)?'"=""'+code+'"""':cell(code);
       const lines=[stockHeaders.join(separator)];
-      for(let i=0;i<products.length;i+=12){
-        lines.push(...await Promise.all(products.slice(i,i+12).map(async p=>{
+      for(let i=0;i<rows.length;i+=12){
+        lines.push(...await Promise.all(rows.slice(i,i+12).map(async p=>{
           const s=inventory.get(p.id);
           const cost=s?.costRef?(await getDocFromServer(storeDoc(db,bid,'stockCosts',s.costRef))).data()?.unitCost:undefined;
           const fields=[p.name,p.category,suppliers.get(p.id)??'',p.price?amount(p.price):'',cost==null?'':amount(cost),
             decimal((p.vatRateBps??0)/100,2),s?.quantity??'',s?.threshold??''].map(cell);
-          // Only literal digits may enter an Excel text expression.
-          for(const code of [p.barcode,p.reference??''])fields.push(/^\d+$/.test(code)?'"=""'+code+'"""':cell(code));
-          return fields.join(separator);
+          return [codeCell(productReference(p)),...fields,codeCell(p.barcode)].join(separator);
         })));
       }
       const csv='\uFEFF'+lines.join('\r\n')+'\r\n';
