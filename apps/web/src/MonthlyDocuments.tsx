@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 import {collection,onSnapshot,query,runTransaction,serverTimestamp,where,type Timestamp} from 'firebase/firestore';
-import {discountedLineTotal,money,parseMoney,paymentChannels,saleLines,storeDoc,type Business,type Payment,type Sale} from '../../../packages/contracts/model';
+import {discountedLineTotal,money,parseMoney,paymentLabel,saleLines,storeDoc,type Business,type Payment,type Sale} from '../../../packages/contracts/model';
 import type {Customer,CustomerDetails} from '../../../packages/contracts/customers';
 import {db,Icon,refLabel,time,useTask,type Session} from '../../../packages/contracts/ui';
 import {tr} from '../../../packages/contracts/language';
@@ -119,7 +119,7 @@ export function MonthlyDocuments({session,customer,details,store,sales,payments,
   const fmt=(amount:number)=>money(amount,business);
   const statementRows=[
     ...entries.map(row=>({date:row.createdAt,reference:refLabel(row.id),label:'Vente',charge:row.total,payment:0})),
-    ...movements.map(row=>({date:row.createdAt,reference:refLabel(row.saleId??row.id),label:paymentChannels[row.method],charge:0,payment:row.amount}))
+    ...movements.map(row=>({date:row.createdAt,reference:refLabel(row.saleId??row.id),label:paymentLabel(row),charge:0,payment:row.amount}))
   ].sort((a,b)=>a.date.toMillis()-b.date.toMillis());
   async function issue(){
     if(!issueReady)throw Error('Complete issuer and customer details and check sale tax data.');

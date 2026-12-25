@@ -28,7 +28,8 @@ export function recapSections({sales,payments,bySale,nameOf,storeOf,bucket,timel
   for(const payment of payments){
     const worker=collectedBy(payment);
     add(cashiers,worker,nameOf(worker),0,0,payment.amount);
-    add(methods,payment.method,paymentChannels[payment.method],1,payment.amount);
+    add(methods,payment.method,paymentChannels[payment.method],1,payment.amount-(payment.cash??0));
+    if(payment.cash)add(methods,'cash',paymentChannels.cash,1,payment.cash);
     const store=bySale.get(payment.saleId??payment.id)?.store;
     add(stores,store??'main',storeOf(store),0,0,payment.amount);
   }

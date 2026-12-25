@@ -190,12 +190,12 @@ export async function checkoutRequest(request, env) {
     const channel = basket.channel;
     if (customer.length > 120 || customerPhone.length > 40) throw fail('Check the customer details.');
     if (!advanced) {
-      if (customerId || domainPhonePresent(basket) || channel) throw fail('Advanced customer details are not enabled.');
+      if (customerId || domainPhonePresent(basket) || (channel && channel !== 'card')) throw fail('Advanced customer details are not enabled.');
     } else if (customer || customerId) {
       if (!validId(customerId)) throw fail('Select or create a customer for this sale.');
       if (!customer) throw fail('Enter the customer name.');
     }
-    if (channel !== undefined && (!advanced || !['cheque', 'draft', 'transfer'].includes(channel) || received <= 0)) throw fail('Check the payment channel.');
+    if (channel !== undefined && (!(channel === 'card' || (advanced && ['cheque', 'draft', 'transfer'].includes(channel))) || received <= 0)) throw fail('Check the payment channel.');
     const quoteId = basket.quoteId;
     if (quoteId !== undefined && (typeof quoteId !== 'string' || quoteId !== basket.id)) throw fail('Check the quote reference.');
     const { discounts, total } = priceBasket(lines, basket.basketDiscount, basket.basketDiscountBps);
@@ -203,6 +203,8 @@ export async function checkoutRequest(request, env) {
       const customerDoc = get(docName(env, 'businesses', bid, 'customers', customerId));
       if (!customerDoc.exists || customerDoc.data.name !== customer || !(customerDoc.data.store === saleStore || isOwner)) throw fail('Select a valid customer for this sale.');
     }
+    const cash = basket.cash ?? undefined;
+    if (cash !== undefined && (channel !== 'card' || method !== 'cash' || !isInt(cash, 1, total - 1))) throw fail('Check cash received.');
     if (channel && received > total) throw fail('The payment exceeds the current balance.');
     if (method === 'unpaid' && (!customer || total <= 0 || received !== 0)) throw fail('Enter the customer name for an unpaid sale.');
     if (method === 'cash' && (!Number.isSafeInteger(received) || received < total || received > 100_000_000_000)) throw fail('Check cash received.');
@@ -253,7 +255,7 @@ export async function checkoutRequest(request, env) {
       const sale = existingSale.data;
       const same = sale.actor === uid && sale.register === member.register && (sale.store ?? 'main') === saleStore && sale.method === method
         && sale.received === received && (sale.customer ?? '') === customer && (sale.customerId ?? '') === customerId
-        && (sale.customerPhone ?? '') === customerPhone && (sale.channel ?? 'cash') === (channel ?? 'cash')
+        && (sale.customerPhone ?? '') === customerPhone && (sale.channel ?? 'cash') === (channel ?? 'cash') && (sale.cash ?? 0) === (cash ?? 0)
         && (sale.quoteId ?? '') === (quoteId ?? '') && Array.isArray(sale.lines) && sale.lines.length === snapshots.length
         && sale.lines.every((line, index) => line.product === snapshots[index].product && line.quantity === snapshots[index].quantity
           && line.price === snapshots[index].price && line.productVersion === snapshots[index].productVersion && (line.discount ?? 0) === (snapshots[index].discount ?? 0));
@@ -265,7 +267,8 @@ export async function checkoutRequest(request, env) {
       ...firstLine, low: saleLow, lines: snapshots, total, actor: uid, register: member.register, store: saleStore,
       currency: business.currency, method, received, customer, createdAt: now,
       ...(quoteId ? { quoteId } : {}),
-      ...(customerId ? { customerId, customerPhone, ...(channel ? { channel } : {}) } : {}),
+      ...(customerId ? { customerId, customerPhone } : {}),
+      ...(channel ? { channel } : {}), ...(cash ? { cash } : {}),
     };
     const writes = [{
       update: { name: docName(env, 'businesses', bid, 'sales', basket.id), fields: encodeFields(saleData) },
@@ -280,7 +283,7 @@ export async function checkoutRequest(request, env) {
       currentDocument: { exists: false },
     });
     if ((method === 'cash' && total > 0) || (method === 'deposit' && received > 0)) writes.push({
-      update: { name: docName(env, 'businesses', bid, 'payments', basket.id), fields: encodeFields({ actor: uid, amount: method === 'cash' ? total : received, method: channel ?? 'cash', approval: '', createdAt: now }) },
+      update: { name: docName(env, 'businesses', bid, 'payments', basket.id), fields: encodeFields({ actor: uid, amount: method === 'cash' ? total : received, method: channel ?? 'cash', ...(cash ? { cash } : {}), approval: '', createdAt: now }) },
       currentDocument: { exists: false },
     });
     await fsCommit(env, writes);

@@ -498,3 +498,73 @@ test('managers add, rename, and rebarcode store items without owner-only access'
   await assertFails(setDoc(ref(manager,'stores','manager-store'),{name:'Not allowed'}));
   await assertFails(updateDoc(doc(manager,'businesses',tenant),{name:'Not allowed'}));
 });
+
+test('the largest card sale at a branch store stays within the rules limit',async()=>{
+  const bid='card-branch';
+  await env.withSecurityRulesDisabled(async context=>{
+    const db=context.firestore();
+    await setDoc(doc(db,'businesses',bid),{currency:'TND',advanced:true});
+    await setDoc(ref(db,'stores','shop2',bid),{name:'Shop 2'});
+    await setDoc(ref(db,'members','cashier',bid),{active:true,role:'cashier',job:'cashier',store:'shop2',register:'02',tasks:['sales','customers','quotes']});
+    for(let i=0;i<5;i++){
+      await setDoc(ref(db,'products','p'+i,bid),{name:'p'+i,price:1000,vatRateBps:1900,version:1,active:true});
+      await setDoc(stockDoc(db,bid,'shop2','p'+i),{quantity:3,threshold:2,version:1,costRef:'p'+i});
+    }
+  });
+  const customer=await saveCustomer(cashier,bid,'shop2','Branch Customer',undefined,undefined,'cashier');
+  const lines=[0,1,2,3,4].map(i=>({product:'p'+i,quantity:2,price:1000,version:1,itemDiscount:100}));
+  const basket={id:'heavy',lines,basketDiscount:500,channel:'card',cash:4000,customer:customer.name,customerId:customer.id,customerPhone:'12345678'};
+  const sale=await sellBasket(cashier,bid,'cashier','02','shop2','TND',basket,'cash',9000);
+  assert.deepEqual([sale.total,sale.cash,sale.low],[9000,4000,true]);
+  for(const i of [0,1,2,3,4])await env.withSecurityRulesDisabled(context=>updateDoc(stockDoc(context.firestore(),bid,'shop2','p'+i),{quantity:3}));
+  const quote=await saveQuote(cashier,bid,'cashier','shop2','TND',{...basket,id:'heavy-quote'},0);
+  assert.equal((await convertQuote(cashier,bid,'cashier','02',quote,9000,'card')).channel,'card');
+});
+
+test('card payments cover all or part of a sale and store the cash part once',async()=>{
+  for(const advanced of [true,false]){
+    const bid='card-'+advanced;
+    await env.withSecurityRulesDisabled(async context=>{
+      const db=context.firestore();
+      await setDoc(doc(db,'businesses',bid),{currency:'TND',advanced});
+      await setDoc(ref(db,'members','owner',bid),{active:true,role:'owner',register:'01'});
+      await setDoc(ref(db,'members','cashier',bid),{active:true,role:'cashier',register:'02'});
+      for(let i=0;i<5;i++){
+        await setDoc(ref(db,'products','p'+i,bid),{name:'p'+i,price:1000,vatRateBps:1900,version:1,active:true});
+        await setDoc(ref(db,'stocks','p'+i,bid),{quantity:50,threshold:0,version:1,costRef:'p'+i});
+      }
+    });
+    const lines=[0,1,2,3,4].map(i=>({product:'p'+i,quantity:2,price:1000,version:1,itemDiscount:100}));
+    const total=9500-500;
+    const customer=advanced?await saveCustomer(cashier,bid,'main','Card Customer',undefined,undefined,'cashier'):undefined;
+    const basket={lines,basketDiscount:500,channel:'card',...(customer?{customer:customer.name,customerId:customer.id}:{})};
+    const pay=(id,extra={},method='cash',received=total)=>sellBasket(cashier,bid,'cashier','02','main','TND',{...basket,id,...extra},method,received);
+    const stored=async(group,id)=>(await getDoc(ref(owner,group,id,bid))).data();
+    const full=await pay('card-full');
+    assert.equal(full.channel,'card');
+    assert.equal((await stored('payments','card-full')).method,'card');
+    const mixed=await pay('card-mixed',{cash:4000});
+    assert.equal(mixed.cash,4000);
+    assert.equal(mixed.total,total);
+    const payment=await stored('payments','card-mixed');
+    assert.deepEqual([payment.amount,payment.cash,payment.method],[total,4000,'card']);
+    assert.equal((await pay('card-mixed',{cash:4000})).id,'card-mixed');
+    assert.equal((await stored('stocks','p0')).quantity,46);
+    await assert.rejects(pay('card-mixed',{cash:3000}),/different checkout/);
+    await assert.rejects(pay('card-over',{cash:total}),/cash received/);
+    // A tampered client cannot make the sale and its payment disagree.
+    const {id,...sale}=mixed;
+    const write=(key,paidCash)=>{
+      const batch=writeBatch(cashier);
+      batch.set(ref(cashier,'sales',key,bid),{...sale,lines:[sale.lines[0]],total:sale.lines[0].quantity*1000-sale.lines[0].discount,received:sale.lines[0].quantity*1000-sale.lines[0].discount,cash:500,createdAt:serverTimestamp()});
+      batch.set(ref(cashier,'payments',key,bid),{actor:'cashier',amount:sale.lines[0].quantity*1000-sale.lines[0].discount,method:'card',cash:paidCash,approval:'',createdAt:serverTimestamp()});
+      batch.update(ref(cashier,'stocks','p0',bid),{quantity:44,version:4,kind:'basket',ref:key,line:0,updatedAt:serverTimestamp()});
+      return batch.commit();
+    };
+    await assertFails(write('card-forged',900));
+    await write('card-honest',500);
+    const transfer=()=>pay('transfer-'+advanced,{channel:'transfer',customer:undefined,customerId:undefined});
+    if(advanced)assert.equal((await transfer()).channel,'transfer');
+    else await assertFails(transfer());
+  }
+});

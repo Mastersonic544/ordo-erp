@@ -2,7 +2,7 @@ import {useEffect,useState,type CSSProperties,type PointerEvent as ReactPointerE
 import {collection,onSnapshot} from 'firebase/firestore';
 import mark from '../../assets/brand/ordo-mark.png?inline';
 import {language,tr} from './language';
-import {discountedLineTotal,money,paymentChannels,receiptVat,saleLines,type Business,type Payment,type Sale} from './model';
+import {discountedLineTotal,money,paymentChannels,paymentLabel,receiptVat,saleLines,type Business,type Payment,type Sale} from './model';
 import {db,type Session} from './ui';
 import {billSizes,billSizeKeys,fontFor,parseBillTemplate,type BillDoc,type BillElement,type BillSize,type BillTemplate} from './billDefaults';
 import './bill.css';
@@ -70,9 +70,10 @@ function paymentRows({sale,amountPaid,revision,business}:BillData):[string,strin
   const rows:[string,string][]=[];
   rows.push([tr('Payment'),tr(amountPaid>=sale.total?'Paid':amountPaid>0?'Partially paid':'Unpaid')]);
   if(sale.method!=='cash')rows.push([tr('Amount paid'),money(amountPaid,business)],[tr('Balance due'),money(sale.total-amountPaid,business)]);
-  if(revision)rows.push([tr('Latest payment')+' · '+paymentChannels[revision.method],money(revision.amount,business)]);
+  if(revision)rows.push([tr('Latest payment')+' · '+paymentLabel(revision),money(revision.amount,business)]);
   if(revision?.method==='cash')rows.push([tr('Change'),money((revision.tendered??revision.amount)-revision.amount,business)]);
-  if(sale.channel)rows.push([tr('Payment method'),paymentChannels[sale.channel]]);
+  if(sale.channel&&!sale.cash)rows.push([tr('Payment method'),paymentChannels[sale.channel]]);
+  if(sale.cash)rows.push([paymentChannels.card,money(sale.total-sale.cash,business)],[paymentChannels.cash,money(sale.cash,business)]);
   if(sale.method==='cash'&&(!sale.channel||sale.channel==='cash'))rows.push([tr('Cash received'),money(sale.received,business)],[tr('Change'),money(sale.received-sale.total,business)]);
   return rows;
 }

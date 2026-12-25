@@ -406,10 +406,11 @@ service cloud.firestore {
         let payment = path('payments', sid);
         let m = member();
         let business = get(/databases/$(db)/documents/businesses/$(bid)).data;
-        return sale.keys().hasOnly(['actor','register','store','product','name','quantity','price','productVersion','low','lines','customer','customerId','customerPhone','total','currency','method','received','createdAt','channel','quoteId'])
+        return sale.keys().hasOnly(['actor','register','store','product','name','quantity','price','productVersion','low','lines','customer','customerId','customerPhone','total','currency','method','received','createdAt','channel','cash','quoteId'])
           && (!('quoteId' in sale) || sale.quoteId==sid)
-          && (!('channel' in sale) || (business.get('advanced',false) && sale.channel in ['cheque','draft','transfer']
+          && (!('channel' in sale) || ((sale.channel == 'card' || (business.get('advanced',false) && sale.channel in ['cheque','draft','transfer']))
             && sale.received > 0 && sale.received <= sale.total))
+          && (!('cash' in sale) || (sale.channel == 'card' && sale.method == 'cash' && sale.cash is int && sale.cash > 0 && sale.cash < sale.total))
           && lines is list && lines.size() >= 1 && lines.size() <= 5
           && sale.actor == request.auth.uid && sale.register == m.register && (m.role == 'owner' || sale.store == m.get('store','main'))
           && sale.currency == business.currency
@@ -622,7 +623,7 @@ service cloud.firestore {
       }
       function checkoutCustomer(sale, advanced) {
         let cid = sale.get('customerId','');
-        return cid == '' ? !('customerPhone' in sale) && !('channel' in sale) && (!advanced || sale.method == 'cash')
+        return cid == '' ? !('customerPhone' in sale) && (!advanced || sale.method == 'cash')
           : id(cid) && sale.customerPhone is string && sale.customerPhone.size() <= 40
             && matchesCustomer(cid,sale);
       }
@@ -755,7 +756,7 @@ service cloud.firestore {
           && p.keys().hasOnly(['saleId','actor','amount','method','approval','recordedBy','createdAt','tendered','cumulative','sequence'])
           && p.actor == sale.actor && (owner() || (p.actor == request.auth.uid && sale.get('store','main') == location()))
           && p.recordedBy == request.auth.uid && p.approval == '' && timestamp(p.createdAt)
-          && p.method in ['cash','cheque','draft','transfer'] && p.amount is int && p.amount > 0
+          && p.method in ['cash','card','cheque','draft','transfer'] && p.amount is int && p.amount > 0
           && p.tendered is int && p.tendered >= p.amount && p.tendered <= 100000000000
           && (p.tendered == p.amount || (p.method == 'cash' && p.cumulative == sale.total))
           && p.sequence == prior.sequence + 1 && p.cumulative == prior.paid + p.amount && p.cumulative <= sale.total
@@ -766,7 +767,8 @@ service cloud.firestore {
         let saleId = data.get('saleId',sid);
         let salePath = path('sales', saleId);
         let sale = getAfter(salePath).data;
-        return data.keys().hasOnly(['actor','amount','method','createdAt','approval','recordedBy','saleId'])
+        return data.keys().hasOnly(['actor','amount','method','cash','createdAt','approval','recordedBy','saleId'])
+          && data.get('cash',0) == sale.get('cash',0)
           && (data.actor == request.auth.uid || (owner() && data.approval == '')) && sale.actor == data.actor
           && data.amount is int && data.amount > 0 && timestamp(data.createdAt) && data.approval == ''
           && (('saleId' in data) ? id(saleId) && sid == saleId+'_balance' && sale.method == 'deposit'

@@ -11,6 +11,15 @@ type Outgoing={id:string;bill:string;amount:number;createdAt:Timestamp};
 type Scope='sales'|'collections'|'receivables'|'overdue'|'payables';
 const dateKey=(date:Date,timezone:string)=>new Intl.DateTimeFormat('sv-SE',{timeZone:timezone}).format(date);
 
+// First and last day of the chosen period. Weeks run Monday to Sunday.
+export function periodRange(mode:'day'|'week'|'month',day:string):[string,string]{
+  const at=(offset:number)=>new Date(Date.parse(day+'T00:00:00Z')+offset*86400000).toISOString().slice(0,10);
+  if(mode==='month')return [day.slice(0,7)+'-01',new Date(Date.UTC(Number(day.slice(0,4)),Number(day.slice(5,7)),0)).toISOString().slice(0,10)];
+  if(mode==='day')return [day,day];
+  const monday=-((new Date(day+'T00:00:00Z').getUTCDay()+6)%7);
+  return [at(monday),at(monday+6)];
+}
+
 export function Finances({session,stores,online,onReceipt,onCustomer,defaultScope='receivables'}:{
   session:Session;stores:{id:string;name:string}[];online:boolean;onReceipt:(id:string)=>void;onCustomer:(id:string)=>void;defaultScope?:Scope;
 }){
@@ -21,11 +30,11 @@ export function Finances({session,stores,online,onReceipt,onCustomer,defaultScop
   const [outgoing,setOutgoing]=useState<Outgoing[]>([]);
   const [store,setStore]=useState('');
   const today=dateKey(new Date(),business.timezone);
-  const [mode,setMode]=useState<'day'|'month'|'all'>('month');
+  const [mode,setMode]=useState<'day'|'week'|'month'|'all'>('month');
   const [day,setDay]=useState(today);
   const [cashier,setCashier]=useState('');
   const names=useWorkerNames(session);
-  const period=mode==='all'?'':mode==='month'?day.slice(0,7):day;
+  const [from,to]=mode==='all'?['',today]:periodRange(mode,day);
   const [scope,setScope]=useState<Scope>(defaultScope);
   const [add,setAdd]=useState(false);
   const [billId,setBillId]=useState('');
@@ -46,10 +55,9 @@ export function Finances({session,stores,online,onReceipt,onCustomer,defaultScop
     const stops=[watch('sales',setSales),watch('payments',setPayments),watch('supplierBills',setBills),watch('supplierPayments',setOutgoing)];
     return ()=>stops.forEach(stop=>stop());
   },[bid]);
-  const periodEnd=mode==='month'?new Date(Date.UTC(Number(period.slice(0,4)),Number(period.slice(5)),0)).toISOString().slice(0,10):period||today;
-  const cutoff=periodEnd<today?periodEnd:today;
+  const cutoff=to<today?to:today;
   const date=(stamp:Timestamp)=>dateKey(stamp.toDate(),business.timezone);
-  const inPeriod=(stamp:Timestamp)=>date(stamp).startsWith(period);
+  const inPeriod=(stamp:Timestamp)=>mode==='all'||(date(stamp)>=from&&date(stamp)<=to);
   const inStore=(value?:string)=>!store||(value??'main')===store;
   const bySale=new Map(sales.map(row=>[row.id,row]));
   const byCashier=(actor:string)=>!cashier||actor===cashier;
@@ -80,7 +88,7 @@ export function Finances({session,stores,online,onReceipt,onCustomer,defaultScop
   const ready=loaded===4;
   const billed=metrics[0][2],collected=metrics[1][2];
   const [profit,setProfit]=useState<{key:string;amount:number|null;missingReceipts:number}>();
-  const profitKey=mode==='all'||!ready?'':[period,store,cashier,posted.length,billed].join('|');
+  const profitKey=mode==='all'||!ready?'':[from,to,store,cashier,posted.length,billed].join('|');
   useEffect(()=>{
     // Each recorded cost is its own read, so "all dates" skips the profit.
     if(!profitKey)return;
@@ -106,22 +114,24 @@ export function Finances({session,stores,online,onReceipt,onCustomer,defaultScop
   const nameOf=(id:string)=>names[id]??id;
   const hour=new Intl.DateTimeFormat('en-GB',{timeZone:business.timezone,hour:'2-digit',hourCycle:'h23'});
   const sections=recapSections({sales:posted,payments:received,bySale,nameOf,storeOf,
-    bucket:sale=>mode==='day'?hour.format(sale.createdAt.toDate())+':00':date(sale.createdAt).slice(0,mode==='month'?10:7),
-    timeline:mode==='day'?'Sales by hour':mode==='month'?'Sales by day':'Sales by month'});
+    bucket:sale=>mode==='day'?hour.format(sale.createdAt.toDate())+':00':date(sale.createdAt).slice(0,mode==='all'?7:10),
+    timeline:mode==='day'?'Sales by hour':mode==='all'?'Sales by month':'Sales by day'});
   const workers=[...new Set([...Object.keys(names),...sales.map(row=>row.actor)])].sort((a,b)=>nameOf(a).localeCompare(nameOf(b)));
-  const periodLabel=mode==='all'?tr('All dates'):new Intl.DateTimeFormat(language(),mode==='month'?{month:'long',year:'numeric',timeZone:'UTC'}:{dateStyle:'full',timeZone:'UTC'}).format(new Date(day+'T00:00:00Z'));
+  const week=(style:'short'|'long')=>new Intl.DateTimeFormat(language(),{day:'numeric',month:style,...(style==='long'?{year:'numeric'}:{}),timeZone:'UTC'})
+    .formatRange(new Date(from+'T00:00:00Z'),new Date(to+'T00:00:00Z'));
+  const periodLabel=mode==='all'?tr('All dates'):mode==='week'?week('long'):new Intl.DateTimeFormat(language(),mode==='month'?{month:'long',year:'numeric',timeZone:'UTC'}:{dateStyle:'full',timeZone:'UTC'}).format(new Date(day+'T00:00:00Z'));
   return <div className="module-page">
-    {ready&&<PrintedRecap title={mode==='day'?'Daily recap':mode==='month'?'Monthly recap':'Full recap'} period={periodLabel} business={business} sections={sections}
+    {ready&&<PrintedRecap title={mode==='day'?'Daily recap':mode==='week'?'Weekly recap':mode==='month'?'Monthly recap':'Full recap'} period={periodLabel} business={business} sections={sections}
       scope={[store?storeOf(store):tr('All stores'),cashier&&nameOf(cashier)].filter(Boolean).join(' · ')}
       figures={[...metrics.filter(([key])=>key!=='payables'||!cashier).map(([,label,value]):RecapFigure=>[label,format(value)]),...stats]}/>}
     <div className="module-heading"><h1>{tr("Finances")}</h1><div className="module-actions"><button disabled={!ready||(mode!=='all'&&!known)} onClick={printPage}>{tr("Print recap")}</button><button className="primary" onClick={()=>{setAdd(!add);setBillId('');}}><Icon name="plus"/> {tr("Add supplier bill")}</button></div></div>
     {(task.message||error)&&<p className="error" role="alert">{tr(task.message||error)}</p>}
     <div className="panel module-filters"><label>{tr("Store")}<select value={store} onChange={e=>setStore(e.target.value)}><option value="">{tr("All stores")}</option>{stores.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}</select></label>
       <label>{tr("Cashier")}<select value={cashier} onChange={e=>setCashier(e.target.value)}><option value="">{tr("All cashiers")}</option>{workers.map(id=><option value={id} key={id}>{nameOf(id)}</option>)}</select></label>
-      <div className="module-period">{tr("Period")}<div className="dashboard-quick-dates">{([['day','Daily'],['month','Monthly'],['all','All dates']] as const).map(([key,label])=>
+      <div className="module-period">{tr("Period")}<div className="dashboard-quick-dates">{([['day','Daily'],['week','Weekly'],['month','Monthly'],['all','All dates']] as const).map(([key,label])=>
         <button type="button" key={key} aria-pressed={mode===key} onClick={()=>setMode(key)}>{tr(label)}</button>)}</div></div>
-      {mode!=='all'&&<label>{tr(mode==='day'?"Date":"Month")}<input type={mode==='day'?'date':'month'} value={period} max={mode==='day'?today:today.slice(0,7)}
-        onChange={e=>{if(e.target.value)setDay(mode==='day'?e.target.value:today.startsWith(e.target.value)?today:e.target.value+'-01');}}/></label>}</div>
+      {mode!=='all'&&<label>{mode==='week'?tr("Week")+' · '+week('short'):tr(mode==='day'?"Date":"Month")}<input type={mode==='month'?'month':'date'} value={mode==='month'?day.slice(0,7):day} max={mode==='month'?today.slice(0,7):today}
+        onChange={e=>{if(e.target.value)setDay(mode!=='month'?e.target.value:today.startsWith(e.target.value)?today:e.target.value+'-01');}}/></label>}</div>
     {add&&<form className="panel module-card module-form" onSubmit={e=>{
       e.preventDefault();
       const data=new FormData(e.currentTarget),value=(key:string)=>String(data.get(key)??'').trim();

@@ -21,10 +21,12 @@ export const productReference=(p:{reference?:string;barcode?:string;sku?:string}
 export type Stock = {id:string; costRef?:string; quantity:number; threshold:number; version:number};
 export type SaleLine = {product:string; costRef?:string; name:string; quantity:number; price:number; productVersion:number; low:boolean; vatRateBps?:number; vatAmount?:number; discount?:number};
 export type SaleMethod = 'cash'|'unpaid'|'deposit';
-export type Sale = {lines?:SaleLine[]; store?:string; customer?:string; customerId?:string; customerPhone?:string; channel?:PaymentChannel; quoteId?:string; id:string; actor:string; register:string; product:string; name:string; quantity:number; price:number; total:number; currency:string; productVersion:number; method:SaleMethod; received:number; low:boolean; createdAt:Timestamp};
-export const paymentChannels = {cash:'Espèces',cheque:'Chèque',draft:'Traite',transfer:'Virement bancaire'} as const;
+export type Sale = {lines?:SaleLine[]; store?:string; customer?:string; customerId?:string; customerPhone?:string; channel?:PaymentChannel; cash?:number; quoteId?:string; id:string; actor:string; register:string; product:string; name:string; quantity:number; price:number; total:number; currency:string; productVersion:number; method:SaleMethod; received:number; low:boolean; createdAt:Timestamp};
+export const paymentChannels = {cash:'Espèces',card:'Carte bancaire',cheque:'Chèque',draft:'Traite',transfer:'Virement bancaire'} as const;
 export type PaymentChannel = keyof typeof paymentChannels;
-export type Payment = {id:string; saleId?:string; actor:string; amount:number; method:PaymentChannel; createdAt:Timestamp; approval:string; sequence?:number; cumulative?:number; tendered?:number};
+// A card payment may include a part paid in cash.
+export const paymentLabel=(payment:{method:PaymentChannel;cash?:number})=>paymentChannels[payment.method]+(payment.cash?' + '+paymentChannels.cash:'');
+export type Payment = {id:string; saleId?:string; actor:string; amount:number; method:PaymentChannel; createdAt:Timestamp; approval:string; sequence?:number; cumulative?:number; tendered?:number; cash?:number};
 export type Proposal = {id:string; actor:string; sale:string; register:string; amount:number; attempt:number; reason:string; operation:'recordCash'; expectedVersion:number; createdAt:Timestamp};
 export type Decision = {id:string; actor:string; by:string; status:'approved'|'denied'|'cancelled'; createdAt:Timestamp};
 export type Count = {store?:string; priorThreshold?:number; threshold?:number; id:string; actor:string; product:string; quantity:number; prior:number; version:number; reason:string; createdAt:Timestamp; low:boolean};
@@ -124,7 +126,7 @@ export const maxBasketLines = 5;
 export const maxHostedBasketLines = 500;
 export const basketLineLimit = usingEmulators ? maxBasketLines : maxHostedBasketLines;
 export type BasketLine = Omit<Cart,'id'> & {itemDiscount?:number;itemDiscountBps?:number};
-export type Basket = {id:string; lines:BasketLine[]; basketDiscount?:number; basketDiscountBps?:number; customer?:string; customerId?:string; customerPhone?:string; channel?:PaymentChannel; quoteId?:string};
+export type Basket = {id:string; lines:BasketLine[]; basketDiscount?:number; basketDiscountBps?:number; customer?:string; customerId?:string; customerPhone?:string; channel?:PaymentChannel; cash?:number; quoteId?:string};
 export const saleLines = (sale:Sale):SaleLine[] => sale.lines ?? [sale];
 type PricedLine={price:number;quantity:number;discount?:number};
 export const discountedLineTotal=(line:PricedLine)=>line.price*line.quantity-(line.discount??0);
@@ -248,7 +250,7 @@ export async function sellBasket(db:Firestore,bid:string,actor:string,register:s
       if (basket.quoteId===sale.quoteId&&sale.quoteId===basket.id)return {...sale,id:prior.id};
       if (sale.actor!==actor || sale.register!==register || (sale.store??'main')!==store || sale.method!==method ||
           sale.received!==received || (sale.customer??'')!==(basket.customer??'') || (sale.customerId??'')!==(basket.customerId??'') ||
-          (sale.customerPhone??'')!==(basket.customerPhone??'') || (sale.channel??'cash')!==(basket.channel??'cash') || saleLines(sale).length!==basket.lines.length ||
+          (sale.customerPhone??'')!==(basket.customerPhone??'') || (sale.channel??'cash')!==(basket.channel??'cash') || (sale.cash??0)!==(basket.cash??0) || saleLines(sale).length!==basket.lines.length ||
           !saleLines(sale).every((line,i)=>line.product===basket.lines[i].product && line.quantity===basket.lines[i].quantity &&
             line.price===basket.lines[i].price && line.productVersion===basket.lines[i].version && (line.discount??0)===discounts[i]))
         throw Error('This reference already belongs to a different checkout.');
@@ -277,16 +279,18 @@ export async function sellBasket(db:Firestore,bid:string,actor:string,register:s
     if (method==='cash' && (!Number.isSafeInteger(received) || received<total || received>100_000_000_000)) throw Error('Check cash received.');
     if (method==='deposit' && (!Number.isSafeInteger(received) || received<0 || received>=total)) throw Error('Check cash received.');
     if (basket.channel&&basket.channel!=='cash'&&received>total)throw Error('The payment exceeds the current balance.');
+    if (basket.cash!==undefined&&(basket.channel!=='card'||method!=='cash'||!Number.isSafeInteger(basket.cash)||basket.cash<=0||basket.cash>=total))throw Error('Check cash received.');
     const {costRef: firstCost, vatRateBps: firstRate, vatAmount: firstVat, discount:firstDiscount,...firstLine}=lines[0];
     const data = {...firstLine,low:lines.some(l=>l.low),lines,total,actor,register,store,currency,method,received,customer:basket.customer??'',
       ...(basket.quoteId?{quoteId:basket.quoteId}:{}),
-      ...(basket.customerId?{customerId:basket.customerId,customerPhone:basket.customerPhone??'',...(basket.channel?{channel:basket.channel}:{})}:{}),createdAt:serverTimestamp()};
+      ...(basket.customerId?{customerId:basket.customerId,customerPhone:basket.customerPhone??''}:{}),
+      ...(basket.channel&&basket.channel!=='cash'?{channel:basket.channel}:{}),...(basket.cash?{cash:basket.cash}:{}),createdAt:serverTimestamp()};
     t.set(ref,data);
     if(method==='deposit')t.set(storeDoc(db,bid,'receivableAlerts',basket.id),{actor,createdAt:serverTimestamp(),open:true});
     if(data.low)t.set(...importantEvent(db,bid,actor,'sale',basket.id));
     entries.forEach(({stockRef,stock,left},index)=>t.update(stockRef,{quantity:left,version:stock.version+1,kind:'basket',ref:basket.id,line:index,updatedAt:serverTimestamp()}));
     if ((method==='cash'&&total>0)||(method==='deposit'&&received>0)) t.set(storeDoc(db,bid,'payments',basket.id),
-      {actor,amount:method==='cash'?total:received,method:basket.channel??'cash',approval:'',createdAt:serverTimestamp()});
+      {actor,amount:method==='cash'?total:received,method:basket.channel??'cash',...(basket.cash?{cash:basket.cash}:{}),approval:'',createdAt:serverTimestamp()});
     return undefined;
   }).then(async prior=>prior??({...(await getDocFromServer(ref)).data() as Sale,id:basket.id}));
 }

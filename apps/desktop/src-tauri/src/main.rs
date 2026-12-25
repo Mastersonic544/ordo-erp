@@ -150,6 +150,8 @@ struct Basket {
     customer_id: Option<String>,
     customer_phone: Option<String>,
     channel: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cash: Option<u64>,
     method: Option<String>,
     received: Option<u64>,
 }
@@ -203,6 +205,7 @@ fn load_basket(
             customer_id: None,
             customer_phone: None,
             channel: None,
+            cash: None,
             method: draft.method,
             received: draft.received,
         }))
@@ -260,6 +263,12 @@ fn basket_total(basket: &Basket) -> Result<u64, String> {
             .is_some_and(|phone| phone.encode_utf16().count() > 40)
     {
         return Err("Invalid customer details.".into());
+    }
+    if basket
+        .cash
+        .is_some_and(|cash| cash == 0 || cash >= total || basket.channel.as_deref() != Some("card"))
+    {
+        return Err("Invalid payment amount.".into());
     }
     match (basket.method.as_deref(), basket.received) {
         (None, None) | (Some("unpaid"), Some(0)) => Ok(total),
@@ -339,6 +348,16 @@ mod tests {
         assert_eq!(basket_total(&basket).unwrap(), 18742);
         basket.basket_discount_bps = Some(10_001);
         assert!(basket_total(&basket).is_err());
+    }
+
+    #[test]
+    fn card_payment_keeps_its_cash_part() {
+        let basket = |cash: u64, channel: &str| -> Basket {
+            serde_json::from_str(&format!(r#"{{"id":"key","lines":[{{"product":"coffee","quantity":1,"price":100,"version":1}}],"channel":"{channel}","cash":{cash},"method":"cash","received":100}}"#)).unwrap()
+        };
+        assert_eq!(basket_total(&basket(40, "card")).unwrap(), 100);
+        assert!(basket_total(&basket(100, "card")).is_err());
+        assert!(basket_total(&basket(40, "transfer")).is_err());
     }
 
     #[test]

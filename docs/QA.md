@@ -160,3 +160,11 @@ The limit is one SKU per sale. Secure onboarding, invitations, product and thres
 - Bill format and automatic printing moved to Settings, or to the side menu for cashiers, who have no Settings page.
 - Tested with simulated reader keystrokes. A physical reader and printer were not exercised.
 - Checkout shows the cash back under the amount paid in every mode, updated while typing, or what is still to pay. It stays visible after the sale. It is hidden for cheque, draft and transfer.
+- Finances also has a Weekly filter and recap. Weeks run Monday to Sunday.
+
+## 2026-12-25 · Card payments
+
+- Checkout accepts Carte bancaire in simple and advanced mode, for the whole bill or for the part left after cash. The cash part is stored once on the sale and once on its payment, and the rules refuse a mismatch. Receipts, History and Finances show the split.
+- "Start card payment" is an on-screen step: the cashier types the amount on the terminal. ORDO does not talk to the terminal.
+- Cheque, draft and transfer sales no longer need a customer name.
+- Checked with the rules tests, the register's Rust basket test, the hosted checkout against stubbed Firestore answers, and Chrome in both modes. No physical terminal was used, and the Windows app needs a new build.

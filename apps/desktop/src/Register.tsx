@@ -91,6 +91,7 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
   const [draft,setDraft]=useState<Draft|null>(null),[ready,setReady]=useState(false);
   const [method,setMethod]=useState<'cash'|'unpaid'>('cash'),[received,setReceived]=useState('');
   const [channel,setChannel]=useState<PaymentChannel>('cash');
+  const [terminalAmount,setTerminalAmount]=useState<number>();
   const [selected,setSelected]=useState(''),[last,setLast]=useState<Sale>();
   const [receiptVersion,setReceiptVersion]=useState<string>();
   const search=useRef<HTMLInputElement>(null),finalizeButton=useRef<HTMLButtonElement>(null);
@@ -115,7 +116,14 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
   const moneyOf=(amount:number)=>money(amount,business);
   const effectiveMethod=draft?.method??method;
   const customerInput=cleanCustomerName(draft?.customer??'');
-  const receivedMinor=(()=>{try{return draft?.received??(received.trim()?parseMoney(received,business.exponent):(business.advanced?total:0));}catch{return 0;}})();
+  const activeChannel=draft?.method?draft.channel??'cash':channel;
+  const byCard=view==='sales'&&effectiveMethod!=='unpaid'&&activeChannel==='card';
+  // With a card, the amount field is the part the customer gives in cash.
+  const amountText=draft?.method?((byCard?draft.cash??0:draft.received??0)/10**business.exponent).toFixed(business.exponent):received;
+  const typedAmount=(()=>{const text=amountText.trim().replace(/[.,]$/,'');try{return text?parseMoney(text,business.exponent):0;}catch{return undefined;}})();
+  const cardAmount=byCard&&typedAmount!==undefined?Math.max(0,total-typedAmount):0;
+  const waitingForCard=cardAmount>0&&terminalAmount===cardAmount&&!draft?.method;
+  const receivedMinor=(()=>{if(byCard)return total;try{return draft?.received??(received.trim()?parseMoney(received,business.exponent):(business.advanced?total:0));}catch{return 0;}})();
   const needsCustomer=effectiveMethod==='unpaid'||(business.advanced&&receivedMinor<total);
   const matches=customerInput?customerList.filter(row=>row.name.toLowerCase().includes(customerInput.toLowerCase())).slice(0,6):[];
   const existingCustomer=customerList.find(row=>row.name.toLowerCase()===customerInput.toLowerCase());
@@ -222,19 +230,23 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
   async function finalize(){
     if(!draft||!online)return;
     const customer=draft.customer?.trim()??'';
-    const amount=draft.received??(received.trim()&&(business.advanced||effectiveMethod==='cash')?parseMoney(received,business.exponent):(business.advanced?total:0));
+    const cardPayment=!draft.method&&byCard&&total>0;
+    const given=cardPayment&&received.trim()?parseMoney(received,business.exponent):0;
+    // Cash that covers everything leaves nothing to charge, so it is an ordinary cash sale.
+    const charged=cardPayment&&given<total;
+    const amount=charged?total:cardPayment?given:draft.received??(received.trim()&&(business.advanced||effectiveMethod==='cash')?parseMoney(received,business.exponent):(business.advanced?total:0));
     const saleMethod=draft.method??(total===0?'cash':business.advanced?(amount>=total?'cash':'deposit'):effectiveMethod);
     if((saleMethod==='unpaid'||saleMethod==='deposit')&&!customer)throw Error('Enter the customer name for this credit sale.');
     if(saleMethod==='cash'&&amount<total)throw Error('Cash received must cover the total.');
-    const paymentChannel=draft.method?draft.channel:business.advanced&&channel!=='cash'&&amount>0?channel:undefined;
+    const paymentChannel=draft.method?draft.channel:charged?'card':business.advanced&&!['cash','card'].includes(channel)&&amount>0?channel:undefined;
     if(paymentChannel&&paymentChannel!=='cash'&&amount>total)throw Error('The payment exceeds the current balance.');
     const basket=business.advanced&&!draft.method&&customer?await linkCustomer(draft):draft;
-    const pending={...basket,customer:basket.customer?.trim()??'',method:saleMethod,received:amount,channel:paymentChannel};
+    const pending={...basket,customer:basket.customer?.trim()??'',method:saleMethod,received:amount,channel:paymentChannel,cash:draft.method?draft.cash:charged&&given?given:undefined};
     await persist(pending);
     try{
       const sale=await sellBasket(db,bid,user.uid,member.register,store,business.currency,pending,saleMethod,amount);
       setLast(sale);
-      setReceived('');
+      setReceived('');setChannel('cash');setTerminalAmount(undefined);
       await persist(null);
       if(autoPrint)setPrintAfter(sale.id);
     }catch(e){
@@ -268,10 +280,10 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
   const printablePaid=shown?(receiptVersion==='original'?(shown.method==='unpaid'?0:Math.min(shown.total,shown.received)):revision?.cumulative??receivedFor(shown)):0;
   // Positive: cash to hand back. Negative: what the customer still has to pay.
   let change:number|undefined;
-  const cashPayment=effectiveMethod!=='unpaid'&&(!business.advanced||(draft?.method?draft.channel??'cash':channel)==='cash');
-  if(cashPayment&&(draft?.received!=null||received.trim()))try{
-    change=(draft?.received??parseMoney(received.trim().replace(/[.,]$/,''),business.exponent))-total;
-  }catch{/* Checkout displays the validation error. */}
+  const cashPayment=effectiveMethod!=='unpaid'&&(activeChannel==='cash'||byCard);
+  if(cashPayment&&amountText.trim()&&typedAmount!==undefined)change=typedAmount-total;
+  const cashBack=byCard&&cardAmount>0?{label:'Charge on the card',amount:cardAmount,style:' cash-back-card'}:
+    {label:change!==undefined&&change<0?'Still to pay':'Cash back',amount:change===undefined?undefined:Math.abs(change),style:change===undefined?' cash-back-empty':change<0?' cash-back-short':''};
   const Content=embedded?'div':'main';
   const links=<>
       {allowSales&&<button className={view==='sales'||view==='history'?'selected':'flat'} onClick={()=>{setView('sales');setSelected('');task.clear();}}><Icon name="sales"/>{tr("Sales")}</button>}
@@ -345,22 +357,26 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
               {draft&&<DiscountField label={tr("Basket discount")} currency={business.currency} exponent={business.exponent}
                 amount={draft.basketDiscount} rate={draft.basketDiscountBps} disabled={!!draft.method||task.busy} onApply={changeDiscount}/>}
               {subtotal>total&&<small>{tr("Subtotal before basket discount")} {moneyOf(subtotal)}</small>}
-              {!business.advanced&&<label>{tr("Payment method")}<select disabled={!!draft?.method||task.busy} value={effectiveMethod} onChange={e=>setMethod(e.target.value==='cash'?'cash':'unpaid')}><option value="cash">{tr("Cash")}</option><option value="unpaid">{tr("On account")}</option></select></label>}
+              {!business.advanced&&<label>{tr("Payment method")}<select disabled={!!draft?.method||task.busy} value={effectiveMethod==='unpaid'?'unpaid':activeChannel} onChange={e=>{setMethod(e.target.value==='unpaid'?'unpaid':'cash');setChannel(e.target.value==='card'?'card':'cash');}}><option value="cash">{tr("Cash")}</option><option value="card">{tr("Card")}</option><option value="unpaid">{tr("On account")}</option></select></label>}
               {draft&&<label>{tr(needsCustomer?"Customer name (required)":"Customer name (optional)")}<input maxLength={120} value={draft.customer??''} disabled={!!draft.method||task.busy} onChange={e=>setDraft({...draft,customer:e.target.value,customerId:undefined})}/></label>}
               {draft&&business.advanced&&<>
                 {!draft.customerId&&!draft.method&&matches.length>0&&<ul className="customer-matches" aria-label={tr("Matching customers")}>{matches.map(customer=><li key={customer.id}>
                   <button type="button" onClick={()=>setDraft({...draft,customer:customer.name,customerId:customer.id})}>{customer.name}</button>
                 </li>)}</ul>}
-                <label>{tr("Payment method")}<select value={draft.method?draft.channel??'cash':channel} disabled={!!draft.method||task.busy}
+                <label>{tr("Payment method")}<select value={activeChannel} disabled={!!draft.method||task.busy}
                   onChange={e=>setChannel(e.target.value as PaymentChannel)}>
                   {Object.entries(paymentChannels).map(([key,label])=><option key={key} value={key}>{label}</option>)}
                 </select></label>
               </>}
-              {(business.advanced||effectiveMethod==='cash')&&<><label>{tr(business.advanced?"Amount paid or proposed deposit":"Cash received")}<input inputMode="decimal" placeholder={(business.advanced?total:0).toString()==='0'?(0).toFixed(business.exponent):(total/10**business.exponent).toFixed(business.exponent)} disabled={!!draft?.method||task.busy} value={draft?.received==null?received:(draft.received/10**business.exponent).toFixed(business.exponent)} onChange={e=>setReceived(e.target.value)}/></label>
-              {cashPayment&&!quoting&&<div className={'cash-back'+(change===undefined?' cash-back-empty':change<0?' cash-back-short':'')} aria-live="polite">
-                <span>{tr(change!==undefined&&change<0?"Still to pay":"Cash back")}</span><strong>{change===undefined?'—':moneyOf(Math.abs(change))}</strong></div>}</>}
+              {byCard&&draft&&(waitingForCard?<div className="card-terminal" role="status"><span className="card-terminal-dot" aria-hidden="true"/>
+                <div><strong>{tr("Waiting for the card")}</strong><small>{tr("Type this amount on the terminal, then let the customer tap or insert the card.")}</small></div>
+                <button type="button" onClick={()=>setTerminalAmount(undefined)}>{tr("Cancel")}</button></div>:
+                <button type="button" className="card-terminal-start" disabled={!cardAmount||!!draft.method||task.busy} onClick={()=>setTerminalAmount(cardAmount)}>{tr("Start card payment")}</button>)}
+              {(business.advanced||effectiveMethod==='cash')&&<><label>{tr(byCard?"Cash given by the customer (optional)":business.advanced?"Amount paid or proposed deposit":"Cash received")}<input inputMode="decimal" placeholder={byCard?(0).toFixed(business.exponent):(business.advanced?total:0).toString()==='0'?(0).toFixed(business.exponent):(total/10**business.exponent).toFixed(business.exponent)} disabled={!!draft?.method||task.busy} value={amountText} onChange={e=>setReceived(e.target.value)}/></label>
+              {cashPayment&&!quoting&&<div className={'cash-back'+cashBack.style} aria-live="polite">
+                <span>{tr(cashBack.label)}</span><strong>{cashBack.amount===undefined?'—':moneyOf(cashBack.amount)}</strong></div>}</>}
               <div className="row wrap checkout-actions">
-                {allowSales&&!quoting&&<button ref={finalizeButton} className="primary" disabled={!draft||!online||task.busy||!ready} onClick={()=>void task.run(finalize)}>{tr(draft?.method?'Retry checkout':'Finalize sale')}</button>}
+                {allowSales&&!quoting&&<button ref={finalizeButton} className="primary" disabled={!draft||!online||task.busy||!ready} onClick={()=>void task.run(finalize)}>{tr(draft?.method?'Retry checkout':waitingForCard?'Card accepted, finalize':'Finalize sale')}</button>}
                 {allowQuotes&&<button className={quoting?'primary':undefined} disabled={!draft||!customerInput||!online||task.busy||!!draft.method} onClick={()=>void task.run(quote)}>{tr("Create quote")}</button>}
               </div>
             </section>

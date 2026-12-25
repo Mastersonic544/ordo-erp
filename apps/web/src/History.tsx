@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
 import {collection,onSnapshot,orderBy,query,Timestamp,where} from 'firebase/firestore';
 import {tr} from '../../../packages/contracts/language';
-import {canDo,money,paymentChannels,saleLines,type Count,type Payment,type Product,type Sale} from '../../../packages/contracts/model';
+import {canDo,money,paymentLabel,saleLines,type Count,type Payment,type Product,type Sale} from '../../../packages/contracts/model';
 import {type Quote} from '../../../packages/contracts/quotes';
 import {type Activity} from '../../../packages/contracts/activity';
 import {db,ownRecords,refLabel,time,useWorkerNames,type Session} from '../../../packages/contracts/ui';
@@ -46,7 +46,7 @@ export function History({session,stores,products,openReceipt}:{session:Session;s
     ...((results.stockCounts??[]) as Count[]).map(row=>({key:'i'+row.id,actor:row.actor,store:row.store??'main',category:'Inventory',title:tr('Stock adjustment'),
       detail:productName(row.product)+' · '+row.prior+' → '+row.quantity+' · '+row.reason,createdAt:row.createdAt})),
     ...((results.payments??[]) as (Payment&{recordedBy?:string;store?:string})[]).map(row=>({key:'p'+row.id,actor:row.recordedBy??row.actor,
-      store:row.store??saleStores.get(row.saleId??row.id),category:'Payments',title:tr('Payment')+' · '+paymentChannels[row.method],detail:format(row.amount),
+      store:row.store??saleStores.get(row.saleId??row.id),category:'Payments',title:tr('Payment')+' · '+paymentLabel(row),detail:format(row.amount),
       createdAt:row.createdAt,receipt:row.saleId??row.id})),
     ...((results.quotes??[]) as Quote[]).map(row=>({key:'q'+row.id,actor:row.actor,store:row.store,category:'Devis',title:tr('Quote')+' '+refLabel(row.id),
       detail:row.customer+' · '+format(row.total),createdAt:row.createdAt})),

@@ -596,6 +596,16 @@ Click the pen on any barcode label to edit its layout. The default label size is
 Tokens: {name} {price} {code} {reference} {business} {store}|Variables : {name} {price} {code} {reference} {business} {store}
 Cash back|Monnaie à rendre
 Still to pay|Reste à payer
+Weekly|Semaine
+Week|Semaine
+Weekly recap|Récapitulatif de la semaine
+Card|Carte bancaire
+Charge on the card|À débiter sur la carte
+Start card payment|Lancer le paiement par carte
+Waiting for the card|En attente de la carte
+Type this amount on the terminal, then let the customer tap or insert the card.|Saisissez ce montant sur le TPE, puis le client présente ou insère sa carte.
+Cash given by the customer (optional)|Espèces données par le client (facultatif)
+Card accepted, finalize|Carte acceptée, finaliser
 Drag|Glisser
 Receipt printing|Impression des reçus
 Saved for your account on this device.|Enregistré pour votre compte sur cet appareil.
