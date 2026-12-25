@@ -2,8 +2,8 @@ import { language,tr } from './language';
 import { useEffect,useRef,useState,type FormEvent,type ReactNode,type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut,type User } from 'firebase/auth';
-import { doc,collection,onSnapshot,query,limit,where,type Query } from 'firebase/firestore';
-import { app,ownServer,usingEmulators,storeDoc,items,canDo,type Business,type Membership,type Product,type Stock,type Sale,type Payment,type Proposal,type Decision,type Count } from './model';
+import { doc,collection,onSnapshot,where,type Query } from 'firebase/firestore';
+import { app,outOfQuota,ownServer,usingEmulators,storeDoc,items,canDo,type Business,type Membership,type Product,type Stock,type Sale,type Payment,type Proposal,type Decision,type Count } from './model';
 import mark from '../../assets/brand/ordo-mark.png?inline';
 
 export const firebase = app();
@@ -100,6 +100,7 @@ export const Logo = () => <span className="logo"><img src={mark} alt=""/>ORDO</s
 export function explain(error:unknown) {
   if (typeof error === 'object' && error && 'code' in error) {
     if (error.code === 'permission-denied') return 'The operation was denied. Check your access and whether the record changed.';
+    if (outOfQuota(error)) return 'The database reached its daily limit. Sales are saved on this device; other changes must wait.';
     if (error.code === 'unavailable' || error.code === 'auth/network-request-failed') return 'Connection lost. Reconnect and retry.';
     if (error.code==='reset'||error.code==='auth/too-many-requests') return error instanceof Error?error.message:'';
     if (String(error.code).startsWith('auth/')) return 'Sign-in could not be completed. Check your email and password.';
@@ -150,7 +151,7 @@ export function useSession(user:User|null|undefined,bid:string,ownerOnly:boolean
   useEffect(()=>{
     setBusiness(undefined);setMember(undefined);setError('');
     if(!user)return;
-    const fail=(e:unknown)=>setError(explain(e));
+    const fail=(e:unknown)=>{if(!outOfQuota(e))setError(explain(e));};
     const stopMember=onSnapshot(storeDoc(db,bid,'members',user.uid),s=>{
       // Opened offline before this account was ever saved here: wait for the connection.
       if(!s.exists()&&s.metadata.fromCache)return;
@@ -165,7 +166,7 @@ export function useSession(user:User|null|undefined,bid:string,ownerOnly:boolean
   },[user,bid,ownerOnly]);
   useEffect(()=>{
     if(!member)return;
-    return onSnapshot(doc(db,'businesses',bid),s=>{if(s.exists())setBusiness(s.data() as Business);},e=>setError(explain(e)));
+    return onSnapshot(doc(db,'businesses',bid),s=>{if(s.exists())setBusiness(s.data() as Business);},e=>{if(!outOfQuota(e))setError(explain(e));});
   },[member,bid]);
   return {session:user&&business&&member&&!error?{user,bid,member,business}:undefined,error};
 }
@@ -204,12 +205,15 @@ export function useFeed(session:Session,register=false) {
     const listeners=lists.map(name=>{
       const actor=member.role==='cashier'&&!['products','stocks'].includes(name)?user.uid:undefined;
       const source=name==='stores'?collection(db,'businesses',bid,'stores'):
-        name==='stocks'&&store!=='main'&&register?query(collection(db,'businesses',bid,'stores',store,'stocks'),limit(1001)):items(db,bid,name,actor);
+        name==='stocks'&&store!=='main'&&register?collection(db,'businesses',bid,'stores',store,'stocks'):items(db,bid,name,actor);
       return onSnapshot(source as Query,{includeMetadataChanges:true},s=>{
         setFeed(old=>({...old,[name]:s.docs.filter(d=>!d.metadata.hasPendingWrites).map(d=>({id:d.id,...d.data()}))}));
         if(!s.metadata.fromCache)confirmed.add(name);else confirmed.delete(name);
         setPending(lists.length-confirmed.size);
-      },e=>setError(explain(e)));
+      },e=>{
+        if(!outOfQuota(e)){setError(explain(e));return;}
+        confirmed.delete(name);setPending(lists.length-confirmed.size);
+      });
     });
     if(member.role==='cashier'&&store!=='main'){
       listeners.push(onSnapshot(storeDoc(db,bid,'stores',store),snap=>{
@@ -240,6 +244,19 @@ export function useWorkerNames({bid,member,user}:Session){
     setNames(Object.fromEntries(snapshot.docs.map(row=>[row.id,row.data().name||row.data().email||(row.data().role==='owner'?tr('Owner'):row.id)]))),()=>{}):
     setNames({[user.uid]:member.name||user.email||user.uid}),[bid,member.role]);
   return names;
+}
+// Drawing thousands of items at once makes every sale slow, so a list draws a part and adds more near its end.
+export function useShown<T>(rows:T[],reset:string,step=120){
+  const [state,setState]=useState({reset,count:step});
+  const count=state.reset===reset?state.count:step;
+  const end=useRef<HTMLElement|null>(null);
+  useEffect(()=>{
+    if(!end.current||count>=rows.length)return;
+    const watch=new IntersectionObserver(seen=>{if(seen.some(entry=>entry.isIntersecting))setState({reset,count:count+step});},{rootMargin:'900px'});
+    watch.observe(end.current);
+    return ()=>watch.disconnect();
+  },[reset,count,rows.length]);
+  return {shown:rows.slice(0,count),more:count<rows.length,end};
 }
 export const refLabel=(id:string)=>id.slice(0,8).toUpperCase();
 

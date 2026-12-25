@@ -810,5 +810,6 @@ Sales waiting to sync|Ventes en attente de synchronisation
 Stock below zero, count this item|Stock négatif, comptez cet article
 Ask the owner to set a new password in Workers. The owner can use "Reset password" on the server computer.|Demandez au propriétaire de définir un nouveau mot de passe dans Employés. Le propriétaire peut utiliser « Reset password » sur l’ordinateur serveur.
 Too many attempts. Wait 15 minutes and try again.|Trop de tentatives. Attendez 15 minutes et réessayez.
+The database reached its daily limit. Sales are saved on this device; other changes must wait.|La base de données a atteint sa limite du jour. Les ventes sont enregistrées sur cet appareil ; les autres modifications doivent attendre.
 `.trim().split('\n').map(line=>line.split('|')));
 export const tr=(text:string)=>selected==='fr'?(french[text]??text):text;

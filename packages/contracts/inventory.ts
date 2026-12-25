@@ -107,7 +107,7 @@ export function addMaterialEntry(db:Firestore,bid:string,actor:string,store:stri
   });
 }
 
-// Read from the server, because the live lists stop at 1,001 items.
+// Read from the server, so a reset never misses an item another device just added.
 export async function stockSnapshot(db:Firestore,bid:string,stores:string[]){
   const all=(...path:string[])=>getDocsFromServer(collection(db,'businesses',bid,...path));
   const [products,details,references,barcodes,...counts]=await Promise.all([all('products'),all('productPrivate'),all('references'),all('barcodes'),

@@ -1,2 +1,2 @@
-import {handle} from '../vercel.mjs';
+import {handle} from '../handler.mjs';
 export default {fetch:handle};

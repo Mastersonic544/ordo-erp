@@ -10,7 +10,7 @@ call npx tsc >> %LOG% 2>&1 || goto failed
 call npm run build:web >> %LOG% 2>&1 || goto failed
 echo Pushing to GitHub main...
 git add -A >> %LOG% 2>&1 || goto failed
-git diff --cached --quiet || git commit -m "Sell offline and sync later, add the self-hosted server, new website and guides" >> %LOG% 2>&1 || goto failed
+git diff --cached --quiet || git commit -m "Keep selling when the database hits its daily limit, load every item, draw long lists in parts" >> %LOG% 2>&1 || goto failed
 git push origin main >> %LOG% 2>&1 || goto failed
 echo PUSHED >> %LOG%
 echo Publishing the database rules...

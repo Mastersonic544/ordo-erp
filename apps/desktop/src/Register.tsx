@@ -3,8 +3,8 @@ import {ItemImage} from '../../../packages/contracts/ItemImage';
 import { language,setLanguage,tr } from '../../../packages/contracts/language';
 import { useEffect,useMemo,useRef,useState,type ReactNode } from 'react';
 import { invoke,isTauri } from '@tauri-apps/api/core';
-import { sellsOnCredit,basketLineLimit,canDo,collectCash,discountedLineTotal,money,paidAmount,parseMoney,paymentChannels,paymentRevisions,priceBasket,productReference,sellBasket,type Basket,type Payment,type PaymentChannel,type Product,type Sale,type SaleMethod } from '../../../packages/contracts/model';
-import { db,Icon,Logo,MobileMenu,Connectivity,useFeed,useScanToSearch,useTask,refLabel,time,type Session } from '../../../packages/contracts/ui';
+import { sellsOnCredit,basketLineLimit,canDo,collectCash,discountedLineTotal,money,paidAmount,parseMoney,paymentChannels,paymentRevisions,noteRefusal,priceBasket,productReference,sellBasket,serviceRefuses,within,type Basket,type Payment,type PaymentChannel,type Product,type Sale,type SaleMethod } from '../../../packages/contracts/model';
+import { db,Icon,Logo,MobileMenu,Connectivity,useFeed,useScanToSearch,useShown,useTask,refLabel,time,type Session } from '../../../packages/contracts/ui';
 import { cleanCustomerName,saveCustomer,watchCustomers,type Customer } from '../../../packages/contracts/customers';
 import { saveQuote,type Quote } from '../../../packages/contracts/quotes';
 import { Quotes } from './Quotes';
@@ -118,6 +118,7 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
     return product.active&&(!category||product.category===category)&&searchWords.every(word=>searchable.includes(word));
   }).sort((first,second)=>Number((stock(second.id)?.quantity??0)>0)-Number((stock(first.id)?.quantity??0)>0)||nameOrder.compare(first.name,second.name));
   },[feed.products,stocks,lookup,category]);
+  const visible=useShown(products,lookup+'|'+category);
   const localSales=useMemo(()=>waiting.map(localSaleOf).reverse(),[waiting]);
   const receipt=feed.sales.find(s=>s.id===selected)??localSales.find(s=>s.id===selected)??(last?.id===selected?last:undefined);
   const receivedFor=(sale:Sale)=>paidAmount(sale,feed.payments);
@@ -253,8 +254,13 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
     const pending={...basket,customer:basket.customer?.trim()??'',method:saleMethod,received:amount,channel:paymentChannel,cash:draft.method?draft.cash:charged&&given?given:undefined};
     await persist(pending);
     try{
-      const sale=local?sellLocally(session,store,feed.products,pending,saleMethod,amount):
-        await sellBasket(db,bid,user.uid,member.register,store,business.currency,pending,saleMethod,amount);
+      const onDevice=()=>sellLocally(session,store,feed.products,pending,saleMethod,amount);
+      // A till never waits for the database: a sale it refuses or cannot be reached for is kept here and synced later.
+      const sale=local||serviceRefuses()?onDevice():
+        await within(sellBasket(db,bid,user.uid,member.register,store,business.currency,pending,saleMethod,amount),8).catch(error=>{
+          if(noteRefusal(error))return onDevice();
+          throw error;
+        });
       setLast(sale);
       setReceived('');setChannel('cash');setTerminalAmount(undefined);
       await persist(null);
@@ -347,7 +353,7 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
             <select aria-label={tr("Category")} value={category} onChange={e=>setCategory(e.target.value)}><option value="">{tr("All categories")}</option>{categories.map(x=><option key={x}>{x}</option>)}</select>
             {phone()?<button type="button" onClick={()=>phone()?.scanBarcode()}><Icon name="barcode"/> {tr("Scan barcode")}</button>:<Scanner onFound={addBarcode}/>}</form>
             <div className="body-rows">
-              {products.length>0?<ul className={'catalog-grid catalog-'+salesView}>{products.map(product=>{
+              {products.length>0?<ul className={'catalog-grid catalog-'+salesView}>{visible.shown.map(product=>{
                 const quantity=lines.find(line=>line.product===product.id)?.quantity??0;
                 const available=stock(product.id)?.quantity??0;
                 const canAdd=ready&&!task.busy&&!draft?.method&&quantity<Math.min(available,999)&&(quantity>0||lines.length<basketLineLimit);
@@ -359,7 +365,7 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
                     {(salesView!=='compact'||available<=quantity)&&<span className={available<=quantity?'warn':'muted'}>{available<=0?tr('Out of stock'):available<=quantity?tr('All in cart'):available+(language()==='fr'?' en stock':' in stock')}</span>}</span>
                   {(salesView!=='compact'||quantity>0)&&<span className="catalog-action">{quantity>0?quantity+(language()==='fr'?' dans le panier':' in cart'):available>0?tr('Add to cart'):tr('Unavailable')}{canAdd&&<span aria-hidden="true">+</span>}</span>}
                 </button></li>;
-              })}</ul>:<p className="empty" role="status">{loading?tr("Loading items…"):tr("No matching items.")}</p>}
+              })}{visible.more&&<li aria-hidden="true" ref={node=>{visible.end.current=node;}}/>}</ul>:<p className="empty" role="status">{loading?tr("Loading items…"):tr("No matching items.")}</p>}
             </div>
             {lines.length>=basketLineLimit&&<p className="quiet">{tr("Cart limit reached. Remove a line to add a different item.")}</p>}
             </section>

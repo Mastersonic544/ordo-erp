@@ -69,9 +69,24 @@ export const app = () => {
   return {auth, db, ready:auth.authStateReady()};
 };
 export const storeDoc = (db:Firestore, bid:string, group:string, id:string) => doc(db, 'businesses', bid, group, id);
+// Google refuses every request once the plan's daily amount is used, so selling moves to the device for a while.
+let refusedAt=0;
+export const outOfQuota=(error:unknown)=>typeof error==='object'&&!!error&&'code' in error&&error.code==='resource-exhausted';
+export const noteRefusal=(error:unknown)=>{
+  const refused=outOfQuota(error)||(error as {code?:string})?.code==='unavailable';
+  if(refused)refusedAt=Date.now();
+  return refused;
+};
+// Google's library retries a refusal for over a minute. A late success is harmless: the sale keeps its number, so it is never counted twice.
+export const within=<T>(work:Promise<T>,seconds:number)=>{
+  let timer:ReturnType<typeof setTimeout>;
+  return Promise.race([work,new Promise<never>((_,reject)=>{timer=setTimeout(()=>{refusedAt=Date.now();reject(Object.assign(Error('Connection lost. Reconnect and retry.'),{code:'unavailable'}));},seconds*1000);})]).finally(()=>clearTimeout(timer));
+};
+export const serviceRefuses=()=>Date.now()-refusedAt<10*60_000;
+export const serviceAnswers=()=>{refusedAt=0;};
 export const items = (db:Firestore, bid:string, group:string, actor?:string) => {
   const base = collection(db, 'businesses', bid, group);
-  return group === 'products' || group === 'stocks' ? query(base, limit(1001)) :
+  return group === 'products' || group === 'stocks' ? base :
     actor ? query(base, where('actor','==',actor), orderBy('createdAt','desc'),limit(100)) :
     query(base, orderBy('createdAt','desc'),limit(100));
 };
@@ -252,9 +267,11 @@ async function sellBasketHosted(bid:string,store:string,basket:Basket,method:Sal
   if(!user)throw Error('Sign in to continue.');
   const token=await user.getIdToken();
   const base=location.hostname==='tauri.localhost'?'https://ordo.yassdh544.workers.dev':'';
-  const reply=await fetch(base+'/api/checkout',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-    body:JSON.stringify({bid,basket,method,received,store,soldAt:soldAt?.toISOString()})});
+  const reply=await fetch(base+'/api/checkout',{signal:AbortSignal.timeout(20000),method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify({bid,basket,method,received,store,soldAt:soldAt?.toISOString()})})
+    .catch(()=>{throw Object.assign(Error('Connection lost. Reconnect and retry.'),{code:'unavailable'});});
   const result=await reply.json().catch(()=>({}));
+  if(reply.status===429)throw Object.assign(Error('Quota exceeded.'),{code:'resource-exhausted'});
   if(!reply.ok)throw Error(result.error??'Checkout could not be completed. Retry when connected.');
   return {...result.sale,createdAt:Timestamp.fromDate(new Date(result.sale.createdAt))} as Sale;
 }
@@ -312,8 +329,10 @@ export async function sellBasket(db:Firestore,bid:string,actor:string,register:s
     entries.forEach(({stockRef,stock,left},index)=>t.update(stockRef,{quantity:left,version:stock.version+1,kind:'basket',ref:basket.id,line:index,updatedAt:serverTimestamp()}));
     if ((method==='cash'&&total>0)||(method==='deposit'&&received>0)) t.set(storeDoc(db,bid,'payments',basket.id),
       {actor,amount:method==='cash'?total:received,method:basket.channel??'cash',...(basket.cash?{cash:basket.cash}:{}),approval:'',createdAt});
-    return undefined;
-  }).then(async prior=>prior??({...(await getDocFromServer(ref)).data() as Sale,id:basket.id}));
+    // The rules accepted exactly this, so reading it back would only make the customer wait.
+    const now=Timestamp.now();
+    return {...data,id:basket.id,createdAt:soldAt?createdAt:now,...(soldAt?{syncedAt:now}:{})} as Sale;
+  });
 }
 export async function collectCash(db:Firestore,bid:string,sale:Sale,recordedBy:string) {
   const deposit=sale.method==='deposit';

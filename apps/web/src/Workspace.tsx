@@ -14,7 +14,7 @@ import { language,setLanguage,subscribeLanguage,tr } from '../../../packages/con
 import { useEffect,useMemo,useRef,useState,useSyncExternalStore } from 'react';
 import { collection,getDocFromServer,onSnapshot,orderBy,query,runTransaction,where,Timestamp } from 'firebase/firestore';
 import { sellsOnCredit,canDo,collectCash,countStock,money,paidAmount,paymentRevisions,parseUnitCost,productReference,reportProfit,saleLines,storeDoc,type Product,type Stock,type Sale,type Payment } from '../../../packages/contracts/model';
-import { db,Icon,Logo,MobileMenu,Connectivity,SignIn,SessionWait,time,refLabel,rememberedBusiness,useAuth,useFeed,useSession,useTask,useScanToSearch,ownRecords,type Session } from '../../../packages/contracts/ui';
+import { db,Icon,Logo,MobileMenu,Connectivity,SignIn,SessionWait,time,refLabel,rememberedBusiness,useAuth,useFeed,useSession,useShown,useTask,useScanToSearch,ownRecords,type Session } from '../../../packages/contracts/ui';
 import '../../../packages/design-tokens/base.css';
 import './mobile.css';
 import { Manage } from './Manage';
@@ -268,7 +268,7 @@ function Owner({session}:{session:Session}){
     if(entry.barcode&&stockBarcodes.has(entry.barcode.toLowerCase())&&!stockReferences.has(entry.reference.toLowerCase()))throw Error('This barcode already belongs to another item.');
     return entry;
   }
-  const listing=(list:Product[],stocks=byId(feed.stocks))=>list.length?<div className="lines stock-picker">{[...list].sort((a,b)=>nameOrder.compare(a.name,b.name)).map(p=>{
+  const listing=(list:Product[],stocks=byId(feed.stocks))=>list.length?<Listed rows={[...list].sort((a,b)=>nameOrder.compare(a.name,b.name))} reset={search+'|'+inventoryState+'|'+storeId} draw={p=>{
     const s=stocks.get(p.id);
     // Red blocks the sale. Yellow still sells and only needs attention.
     const crucial=[!p.name&&tr('Missing name'),!p.price&&tr('Missing price')].filter(Boolean) as string[];
@@ -278,7 +278,7 @@ function Owner({session}:{session:Session}){
     return <button key={p.id} className="list-button stock-row" onClick={()=>{if(showDashboard)setStoreId(dashboardStoreId??'main');go('stock/'+p.id);}}><ItemImage className="stock-thumb" src={p.image} alt={p.name}/>
       <span className="stock-ref-col"><small>{tr('Reference')}</small><strong>{productReference(p)||'—'}</strong></span><span className="stock-main"><strong>{p.name||tr('Missing name')}</strong><br/><small>{[p.category,p.barcode].filter(Boolean).join(' · ')}</small></span>
       <span className="end">{light}<span><strong>{s?s.quantity:'—'}</strong> <small>{tr('On hand').toLowerCase()}</small>{!p.active&&<small> · {tr('Archived')}</small>}</span></span></button>;
-  })}</div>:<p className="empty">{tr("No products to show.")}</p>;
+  }}/>:<p className="empty">{tr("No products to show.")}</p>;
   const sales=(list:Sale[])=>list.length?<div className="lines">{list.map(s=><button key={s.id} className="list-button" onClick={()=>{setReceiptBack(route);go('sale/'+s.id);}}><span><strong>{s.name}</strong><br/><small>{refLabel(s.id)} · {tr(received(s)>=s.total?"Paid":received(s)>0?"Partially paid":"Unpaid")}</small></span><strong>{money(s.total,b)}</strong></button>)}</div>:<p className="empty">{tr("No sales to show.")}</p>;
   const [narrow,setNarrow]=useState(()=>{try{return localStorage.getItem('ordo:nav-closed')==='true';}catch{return false;}});
   const toggleNav=()=>{setNarrow(!narrow);try{localStorage.setItem('ordo:nav-closed',String(!narrow));}catch{/* Private sessions forget it. */}};
@@ -383,6 +383,10 @@ function Owner({session}:{session:Session}){
       }}>{tr("Sign out")}</button></div></section>{isOwner&&<DangerZone session={session} stores={locations} online={online}/>}</div></div>}
     {id&&!item&&!receipt&&!selectedStore&&!['staff','customers','finances'].includes(screen)&&!['stock/new','stock/import'].includes(route)&&!manufacturingRoute&&<p className="empty">{loading?'Loading details…':'This record is outside the current activity window or unavailable.'}</p>}
   </main><nav aria-label={tr("Workspace")} className="desktop-nav">{links}</nav></div>;
+}
+function Listed({rows,reset,draw}:{rows:Product[];reset:string;draw:(row:Product)=>React.ReactNode}){
+  const {shown,more,end}=useShown(rows,reset);
+  return <div className="lines stock-picker">{shown.map(draw)}{more&&<span aria-hidden="true" ref={node=>{end.current=node;}}/>}</div>;
 }
 function StockItem({item,stock,store,storeName,session,online,recent}:{item:Product;stock?:Stock;store:string;storeName?:string;session:Session;online:boolean;recent:ReturnType<typeof useFeed>['feed']['stockCounts']}){
   const [base,setBase]=useState<Stock>(),[quantity,setQuantity]=useState(''),[threshold,setThreshold]=useState(''),[reason,setReason]=useState(''),[notice,setNotice]=useState('');

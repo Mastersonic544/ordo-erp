@@ -2,7 +2,7 @@ import {useEffect,useState,useSyncExternalStore} from 'react';
 import {clearIndexedDbPersistence,terminate} from 'firebase/firestore';
 import {signOut} from 'firebase/auth';
 import {tr} from './language';
-import {priceBasket,sellBasket,type Basket,type Product,type Sale,type SaleLine,type SaleMethod} from './model';
+import {noteRefusal,priceBasket,sellBasket,serviceAnswers,within,type Basket,type Product,type Sale,type SaleLine,type SaleMethod} from './model';
 import {Timestamp} from 'firebase/firestore';
 import {splitVat} from './vat';
 import {auth,db,explain,Icon,type Session} from './ui';
@@ -83,13 +83,14 @@ export function SyncButton({session,online}:{session:Session;online:boolean}){
     setNote('');setProgress({done:0,total:queue.length});
     for(const [index,row] of queue.entries()){
       try{
-        await sellBasket(db,session.bid,session.user.uid,row.register,row.store,row.sale.currency,row.basket,row.method,row.received,new Date(row.at));
+        await within(sellBasket(db,session.bid,session.user.uid,row.register,row.store,row.sale.currency,row.basket,row.method,row.received,new Date(row.at)),20);
+        serviceAnswers();
         write(key,old=>old.filter(item=>item.basket.id!==row.basket.id));
       }catch(error){
         failed++;message=explain(error);
         write(key,old=>old.map(item=>item.basket.id===row.basket.id?{...item,error:message}:item));
         // Without a connection the rest would fail the same way.
-        if(!navigator.onLine||message==='Connection lost. Reconnect and retry.')break;
+        if(noteRefusal(error)||!navigator.onLine||message==='Connection lost. Reconnect and retry.')break;
       }
       setProgress({done:index+1,total:queue.length});
     }

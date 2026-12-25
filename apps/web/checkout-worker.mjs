@@ -68,6 +68,7 @@ async function fsBatchGet(env, paths) {
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ documents: paths }),
   });
+  if (reply.status === 429) throw fail('Quota exceeded.', 429);
   if (!reply.ok) throw fail('Checkout data could not be loaded.', 502);
   const rows = await reply.json();
   const map = new Map();
@@ -84,6 +85,7 @@ async function fsCommit(env, writes) {
     method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ writes }),
   });
+  if (reply.status === 429) throw fail('Quota exceeded.', 429);
   if (!reply.ok) {
     const text = await reply.text();
     let status = reply.status;
