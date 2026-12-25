@@ -1,6 +1,6 @@
-import {runTransaction,serverTimestamp,type Firestore} from 'firebase/firestore';
+import {collection,getDocsFromServer,runTransaction,serverTimestamp,writeBatch,type DocumentReference,type Firestore} from 'firebase/firestore';
 import {activity} from './activity.ts';
-import {parseMoney,productReference,referenceKey,stockDoc,storeDoc,type Product} from './model.ts';
+import {parseMoney,productReference,referenceKey,stockDoc,storeDoc,type Product,type Stock} from './model.ts';
 import {parseVatRate} from './vat.ts';
 
 export const stockHeaders=['reference','name','category','supplier','selling_price_ttc','purchase_price','vat_percent','quantity','low_stock_threshold','barcode'] as const;
@@ -86,8 +86,10 @@ export function addStockEntry(db:Firestore,bid:string,actor:string,store:string,
     tx.set(owned,{product:id});
     tx.set(product,{name,sku,reference,barcode,category,unit:'each',price,vatRateBps,active:Boolean(name&&price),version:1,image:entry.image??'',createdAt:serverTimestamp()});
     if(supplier)tx.set(storeDoc(db,bid,'productPrivate',id),{supplier});
-    tx.set(storeDoc(db,bid,'stockCosts',key),{store,product:id,unitCost});
-    tx.set(stockDoc(db,bid,store,id),{quantity,threshold,version:1,costRef:key});
+    // Past sales keep their cost after a reset, so an item imported again needs a new one.
+    const cost=crypto.randomUUID();
+    tx.set(storeDoc(db,bid,'stockCosts',cost),{store,product:id,unitCost});
+    tx.set(stockDoc(db,bid,store,id),{quantity,threshold,version:1,costRef:cost});
     tx.set(...activity(db,bid,actor,'Item added',name||barcode||sku,store,quantity));
     return true;
   });
@@ -103,4 +105,40 @@ export function addMaterialEntry(db:Firestore,bid:string,actor:string,store:stri
     tx.set(ref,{name,store,unit,...(unit==='custom'?{customUnit}:{}),supplier,cost,quantity,event:event[0].id});
     return true;
   });
+}
+
+// Read from the server, because the live lists stop at 1,001 items.
+export async function stockSnapshot(db:Firestore,bid:string,stores:string[]){
+  const all=(...path:string[])=>getDocsFromServer(collection(db,'businesses',bid,...path));
+  const [products,details,references,barcodes,...counts]=await Promise.all([all('products'),all('productPrivate'),all('references'),all('barcodes'),
+    ...stores.map(store=>store==='main'?all('stocks'):all('stores',store,'stocks'))]);
+  const owned=new Map<string,DocumentReference[]>();
+  const own=(product:string,ref:DocumentReference)=>owned.set(product,[...owned.get(product)??[],ref]);
+  for(const row of [products,details,...counts].flatMap(found=>found.docs))own(row.id,row.ref);
+  for(const row of [...references.docs,...barcodes.docs])own(row.data().product,row.ref);
+  return {owned,products:products.docs.map(row=>({id:row.id,...row.data()} as Product)),
+    suppliers:new Map(details.docs.map(row=>[row.id,row.data().supplier as string])),
+    stocks:new Map(stores.map((store,i)=>[store,counts[i].docs.map(row=>({id:row.id,...row.data()} as Stock))]))};
+}
+// Each item goes with everything that points to it, so an interrupted reset leaves whole items and can be run again.
+export async function resetStock(db:Firestore,bid:string,actor:string,{owned,products}:Pick<Awaited<ReturnType<typeof stockSnapshot>>,'owned'|'products'>,progress:(done:number,total:number)=>void=()=>{}){
+  const groups=[...owned],items=new Map(products.map(product=>[product.id,product]));
+  // The rules look up each item once per batch and allow 20 lookups; more stores mean more documents per item.
+  const size=Math.max(1,Math.min(8,Math.floor(40/Math.max(1,...groups.map(([,refs])=>refs.length+1))))),parallel=5;
+  for(let i=0;i<groups.length;i+=size*parallel){
+    progress(i,groups.length);
+    await Promise.all(Array.from({length:parallel},(_,n)=>groups.slice(i+n*size,i+(n+1)*size)).filter(part=>part.length).map(part=>{
+      const batch=writeBatch(db);
+      for(const [id,refs] of part){
+        for(const ref of refs)batch.delete(ref);
+        // History still names the item in old stock adjustments.
+        const item=items.get(id);
+        if(item)batch.set(storeDoc(db,bid,'deletedItems',id),{name:item.name,reference:productReference(item)});
+      }
+      return batch.commit();
+    }));
+  }
+  const batch=writeBatch(db);
+  batch.set(...activity(db,bid,actor,'Stock reset','',undefined,-products.length));
+  await batch.commit();
 }

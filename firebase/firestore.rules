@@ -135,7 +135,7 @@ service cloud.firestore {
             && newInBatch(path('productionRuns',aid)) && getAfter(path('productionRuns',aid)).data.quantity==request.resource.data.change))
           && id(aid) && request.resource.data.keys().hasOnly(['actor','kind','label','store','change','createdAt'])
           && request.resource.data.actor == request.auth.uid && timestamp(request.resource.data.createdAt)
-          && request.resource.data.kind in ['Item added','Item edited','Item archived','Item restored','Opening stock','Store added',
+          && request.resource.data.kind in ['Item added','Item edited','Item archived','Item restored','Opening stock','Stock reset','Store added',
              'Cashier added','Cashier details updated','Cashier access disabled','Cashier access restored','Cashier sign-in updated',
              'Customer added','Customer edited','Business settings updated','Material received','Production completed',
              'Supplier added','Supplier edited','Supplier archived','Supplier restored']
@@ -247,8 +247,13 @@ service cloud.firestore {
           && request.resource.data.get('fiscalId','') is string && request.resource.data.get('fiscalId','').size() <= 40
           && (owner() || request.resource.data.get('fiscalId','') == '');
       }
+      // Only a stock reset removes an item, with every document that points to it.
+      function itemRemoved(pid) {
+        return owner() && !existsAfter(path('products',pid));
+      }
       match /products/{pid} {
         allow get, list: if canReadCatalog();
+        allow delete: if owner();
         allow create: if canManageCatalog() && id(pid) && validProduct()
           && pid == 'sku_' + request.resource.data.sku
           && request.resource.data.reference is string && request.resource.data.reference.matches('.*[^ ]+.*') && timestamp(request.resource.data.createdAt)
@@ -271,8 +276,16 @@ service cloud.firestore {
         let key = referenceKey(request.resource.data);
         return newInBatch(path('references',key)) && getAfter(path('references',key)).data.product == pid;
       }
+      match /deletedItems/{pid} {
+        allow get: if canManageCatalog();
+        allow create, update: if id(pid) && itemRemoved(pid) && request.resource.data.keys().hasOnly(['name','reference'])
+          && request.resource.data.name is string && request.resource.data.name.size() <= 120
+          && request.resource.data.reference is string && request.resource.data.reference.size() <= 120;
+      }
       match /references/{key} {
         allow get: if canManageCatalog();
+        allow list: if owner();
+        allow delete: if itemRemoved(resource.data.product);
         allow create: if canManageCatalog() && request.resource.data.keys().hasOnly(['product'])
           && id(request.resource.data.product) && existsAfter(path('products', request.resource.data.product))
           && referenceKey(getAfter(path('products', request.resource.data.product)).data) == key;
@@ -281,6 +294,8 @@ service cloud.firestore {
       }
       match /barcodes/{barcode} {
         allow get: if canManageCatalog();
+        allow list: if owner();
+        allow delete: if itemRemoved(resource.data.product);
         allow create: if canManageCatalog() && id(barcode) && request.resource.data.keys().hasOnly(['product'])
           && id(request.resource.data.product) && existsAfter(path('products', request.resource.data.product))
           && getAfter(path('products', request.resource.data.product)).data.barcode.lower() == barcode;
@@ -310,6 +325,7 @@ service cloud.firestore {
           && request.resource.data.name.size() <= 100;
         match /stocks/{pid} {
           allow get, list: if canReadStock(store);
+          allow delete: if itemRemoved(pid);
           allow create: if exists(path('stores',store)) && validNewStock(pid,store)
             && ((canManageCatalog() && atStore(store)) || (request.resource.data.threshold==0 && authorizedProduction(pid,store,request.resource.data.costRef)));
           allow update: if (request.resource.data.kind=='basket' && atStore(store) && validBasketStock(store, pid))
@@ -339,6 +355,7 @@ service cloud.firestore {
           && getAfter(path('stockCosts', cost)).data.store == store);
       }
       match /productPrivate/{pid} {
+        allow delete: if itemRemoved(pid);
         allow get, list: if canManageCatalog();
         allow create, update: if canManageCatalog() && id(pid) && existsAfter(path('products',pid))
           && request.resource.data.keys().hasOnly(['supplier']) && request.resource.data.supplier is string
@@ -346,6 +363,7 @@ service cloud.firestore {
       }
       match /stocks/{pid} {
         allow get, list: if canReadStock('main');
+        allow delete: if itemRemoved(pid);
         allow create: if ((canManageCatalog() && atStore('main')) || (request.resource.data.threshold==0 && authorizedProduction(pid,'main',request.resource.data.costRef)))
           && validNewStock(pid,'main');
         allow update: if operator() && location() == 'main'

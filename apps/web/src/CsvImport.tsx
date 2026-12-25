@@ -7,9 +7,9 @@ type CsvEntry={name:string;reference?:string;barcode?:string};
 type Checked<T>={line:number;values:T};
 type TemplateBridge={saveCsv?:(name:string,contents:string)=>void};
 
-export function CsvImport<T extends CsvEntry>({headers,oldHeaders,filename,store,online,parse,save,known,help}:{
+export function CsvImport<T extends CsvEntry>({headers,oldHeaders,filename,store,online,parse,save,known,names,help}:{
   headers:readonly string[];oldHeaders?:readonly string[];filename:string;store:string;online:boolean;help:string;
-  parse:(cells:string[])=>T;save:(entry:T,id:string)=>Promise<boolean>;known?:(entry:T)=>boolean;
+  parse:(cells:string[])=>T;save:(entry:T,id:string)=>Promise<boolean>;known?:(entry:T)=>boolean;names?:Set<string>;
 }){
   const [rows,setRows]=useState<Checked<T>[]>([]);
   const [errors,setErrors]=useState<string[]>([]);
@@ -81,6 +81,7 @@ export function CsvImport<T extends CsvEntry>({headers,oldHeaders,filename,store
       setRows([]);setChecked(false);
     }finally{setBusy(false);}
   }
+  const sameName=(row:Checked<T>)=>{const name=row.values.name.toLowerCase();return !!names&&!!name&&(names.has(name)||rows.some(other=>other!==row&&other.values.name.toLowerCase()===name));};
   const fresh=rows.filter(row=>!known?.(row.values)).length;
   return <section className="panel module-card stack csv-panel">
     <h2>{tr("Batch import")}</h2>
@@ -98,7 +99,7 @@ export function CsvImport<T extends CsvEntry>({headers,oldHeaders,filename,store
     </div>}
     {checked&&!errors.length&&<div className="stack">
       <p role="status">{fresh} {tr("rows ready to import")}</p>
-      <ul className="csv-preview">{rows.map(row=><li key={row.line}>{row.values.reference??row.line} · {row.values.name||tr('Missing name')}{known?.(row.values)&&' · '+tr('Already in stock, skipped')}</li>)}</ul>
+      <ul className="csv-preview">{rows.map(row=><li key={row.line}>{row.values.reference??row.line} · {row.values.name||tr('Missing name')}{known?.(row.values)?' · '+tr('Already in stock, skipped'):sameName(row)&&<strong className="warn"> · {tr('Same name as another item')}</strong>}</li>)}</ul>
       <button className="primary" type="button" disabled={busy||!online||!fresh} onClick={()=>void importRows()}><Icon name="plus"/> {tr("Import rows")}</button>
     </div>}
     {busy&&<p role="status">{tr("Rows processed")} {done}/{rows.length}</p>}

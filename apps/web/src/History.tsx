@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
-import {collection,onSnapshot,orderBy,query,Timestamp,where} from 'firebase/firestore';
+import {collection,getDoc,onSnapshot,orderBy,query,Timestamp,where} from 'firebase/firestore';
 import {tr} from '../../../packages/contracts/language';
-import {canDo,money,paymentLabel,saleLines,type Count,type Payment,type Product,type Sale} from '../../../packages/contracts/model';
+import {canDo,money,paymentLabel,saleLines,storeDoc,type Count,type Payment,type Product,type Sale} from '../../../packages/contracts/model';
 import {type Quote} from '../../../packages/contracts/quotes';
 import {type Activity} from '../../../packages/contracts/activity';
 import {db,ownRecords,refLabel,time,useWorkerNames,type Session} from '../../../packages/contracts/ui';
@@ -35,12 +35,22 @@ export function History({session,stores,products,openReceipt}:{session:Session;s
     return ()=>stops.forEach(stop=>stop());
   },[bid,from,to]);
   const format=(amount:number)=>money(amount,business);
-  const productName=(id:string)=>products.find(product=>product.id===id)?.name??id;
+  // Items removed by a stock reset leave their name behind.
+  const [deleted,setDeleted]=useState<Record<string,string>>({});
+  const missing=[...new Set(((results.stockCounts??[]) as Count[]).map(row=>row.product))].filter(id=>!products.some(product=>product.id===id)).join();
+  useEffect(()=>{
+    if(!missing)return;
+    let active=true;
+    void Promise.all(missing.split(',').map(async id=>[id,(await getDoc(storeDoc(db,bid,'deletedItems',id))).data()?.name] as const))
+      .then(rows=>{if(active)setDeleted(Object.fromEntries(rows.filter(([,name])=>name)));},()=>{});
+    return ()=>{active=false;};
+  },[bid,missing]);
+  const productName=(id:string)=>products.find(product=>product.id===id)?.name??deleted[id]??id;
   const sales=(results.sales??[]) as Sale[];
   const saleStores=new Map(sales.map(sale=>[sale.id,sale.store??'main']));
   const entries:Entry[]=[
-    ...((results.activity??[]) as Activity[]).map(row=>({key:'a'+row.id,actor:row.actor,store:row.store,category:row.kind.startsWith('Item')||['Opening stock','Material received','Production completed'].includes(row.kind)?'Inventory':'Administration',
-      title:tr(row.kind),detail:row.label+(row.change?' · +'+row.change:''),createdAt:row.createdAt})),
+    ...((results.activity??[]) as Activity[]).map(row=>({key:'a'+row.id,actor:row.actor,store:row.store,category:row.kind.startsWith('Item')||['Opening stock','Stock reset','Material received','Production completed'].includes(row.kind)?'Inventory':'Administration',
+      title:tr(row.kind),detail:[row.label,row.change?(row.change>0?'+':'')+row.change:''].filter(Boolean).join(' · '),createdAt:row.createdAt})),
     ...sales.map(row=>({key:'s'+row.id,actor:row.actor,store:row.store??'main',category:'Sales',title:tr('Sale')+' '+refLabel(row.id),
       detail:saleLines(row).map(line=>line.name+' −'+line.quantity).join(' · ')+' · '+format(row.total),createdAt:row.createdAt,receipt:row.id})),
     ...((results.stockCounts??[]) as Count[]).map(row=>({key:'i'+row.id,actor:row.actor,store:row.store??'main',category:'Inventory',title:tr('Stock adjustment'),

@@ -581,6 +581,16 @@ Ref.|Réf.
 Generated on save|Généré à l’enregistrement
 Enter a reference of up to 120 characters.|Saisissez une référence de 120 caractères maximum.
 This reference already belongs to another item.|Cette référence appartient déjà à un autre article.
+Same name as another item|Même nom qu’un autre article
+Danger zone|Zone de danger
+Delete all stock|Supprimer tout le stock
+Removes every item, quantity, barcode and reference in all stores. Sales, receipts, customers, finances, suppliers and raw materials stay. A CSV backup is downloaded first, without the item images.|Supprime tous les articles, quantités, codes-barres et références de tous les magasins. Les ventes, reçus, clients, finances, fournisseurs et matières premières sont conservés. Une sauvegarde CSV est d’abord téléchargée, sans les images des articles.
+Nothing else will be deleted until you try again.|Rien d’autre ne sera supprimé tant que vous ne réessayez pas.
+This cannot be undone. Type the business name to confirm:|Cette action est irréversible. Saisissez le nom de l’entreprise pour confirmer :
+Saving a backup…|Sauvegarde en cours…
+Deleting items|Suppression des articles
+Stock deleted.|Stock supprimé.
+Stock reset|Stock réinitialisé
 Already in stock, skipped|Déjà en stock, ignorées
 Barcode creation studio|Studio de création d’étiquettes
 Open barcode studio|Ouvrir le studio d’étiquettes

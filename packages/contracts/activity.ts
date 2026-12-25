@@ -1,6 +1,6 @@
 import {doc,serverTimestamp,type Firestore,type Timestamp} from 'firebase/firestore';
 
-export type ActivityKind='Item added'|'Item edited'|'Item archived'|'Item restored'|'Opening stock'|'Store added'|
+export type ActivityKind='Item added'|'Item edited'|'Item archived'|'Item restored'|'Opening stock'|'Stock reset'|'Store added'|
   'Cashier added'|'Cashier details updated'|'Cashier access disabled'|'Cashier access restored'|'Cashier sign-in updated'|
   'Customer added'|'Customer edited'|'Business settings updated'|'Material received'|'Production completed'|
   'Supplier added'|'Supplier edited'|'Supplier archived'|'Supplier restored';

@@ -1,5 +1,6 @@
 import {Scanner,BarcodeField} from '../../../packages/contracts/Barcode';
 import {ItemPhoto} from './ItemPhoto';
+import {DangerZone} from './DangerZone';
 import {ItemImage} from '../../../packages/contracts/ItemImage';
 import {AutoPrintOption,BillFormatSelect,useAutoPrint,useBillFormat,useBillTemplates} from '../../../packages/contracts/Bill';
 import {BillStudio} from './BillStudio';
@@ -244,6 +245,13 @@ function Owner({session}:{session:Session}){
     });
   },[bid,route]);
   const stockReferences=useMemo(()=>new Set(feed.products.map(p=>productReference(p).toLowerCase())),[feed.products]);
+  const stockBarcodes=useMemo(()=>new Set(feed.products.flatMap(p=>p.barcode?[p.barcode.toLowerCase()]:[])),[feed.products]);
+  const stockNames=useMemo(()=>new Set(feed.products.map(p=>p.name.toLowerCase())),[feed.products]);
+  function parseStock(cells:string[]){
+    const entry=stockEntry(cells,b.exponent);
+    if(entry.barcode&&stockBarcodes.has(entry.barcode.toLowerCase())&&!stockReferences.has(entry.reference.toLowerCase()))throw Error('This barcode already belongs to another item.');
+    return entry;
+  }
   const listing=(list:Product[],stocks=byId(feed.stocks))=>list.length?<div className="lines stock-picker">{[...list].sort((a,b)=>nameOrder.compare(a.name,b.name)).map(p=>{
     const s=stocks.get(p.id);
     const issue=!p.name||!p.price?'incomplete':suppliers&&!suppliers.get(p.id)?.trim()?'unsourced':'';
@@ -273,8 +281,8 @@ function Owner({session}:{session:Session}){
       <div className="module-actions"><StockExport products={feed.products} stocks={inventory} bid={bid} exponent={b.exponent} ready={online&&!loading&&stockLocationReady} suppliers={suppliers}/><button onClick={()=>go('stock/import')}>{tr("Batch import")}</button>
         <button className="primary module-inline" onClick={()=>go('stock/new')}><Icon name="plus"/> {tr("Add item")}</button></div></div>}
     {route==='stock/import'&&<CsvImport key={storeId} headers={stockHeaders} oldHeaders={oldStockHeaders} filename="ordo-stock-template.csv" store={storeId}
-      online={online} parse={cells=>stockEntry(cells,b.exponent)} save={(entry,key)=>addStockEntry(db,bid,user.uid,storeId,entry,key)}
-      known={entry=>stockReferences.has(entry.reference.toLowerCase())}
+      online={online} parse={parseStock} save={(entry,key)=>addStockEntry(db,bid,user.uid,storeId,entry,key)}
+      known={entry=>stockReferences.has(entry.reference.toLowerCase())} names={stockNames}
       help="Every row needs its own reference. A reference already in stock is skipped. Missing name or selling price keeps an item out of Sales. Missing supplier shows a warning. Blank costs, TVA, counts and thresholds default to zero."/>}
     {route==='stock'&&<div className="stack">
       <div className="form-fields"><label>{tr("Search by name or barcode")}<input ref={searchBox} type="search" value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.select();}}/></label>
@@ -351,7 +359,7 @@ function Owner({session}:{session:Session}){
       {isOwner&&b.advanced&&<InvoiceSettings session={session} online={online}/>}
       <div className="module-actions">{isOwner&&<button onClick={()=>go('accounting')}>{tr("Sales accounting")}</button>}<button onClick={()=>{
         go('home');void Promise.allSettled([removeBackgroundAlerts(session),removeAndroidAlerts(session)]).finally(()=>signOut(auth));
-      }}>{tr("Sign out")}</button></div></div>}
+      }}>{tr("Sign out")}</button></div>{isOwner&&<DangerZone session={session} stores={locations} online={online}/>}</div>}
     {id&&!item&&!receipt&&!selectedStore&&!['staff','customers','finances'].includes(screen)&&route!=='stock/new'&&!manufacturingRoute&&<p className="empty">{loading?'Loading details…':'This record is outside the current activity window or unavailable.'}</p>}
   </main><nav aria-label={tr("Workspace")} className="desktop-nav">{links}</nav></div>;
 }

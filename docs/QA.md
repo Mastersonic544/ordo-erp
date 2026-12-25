@@ -177,3 +177,10 @@ The limit is one SKU per sale. Secure onboarding, invitations, product and thres
 - The image is its own upload button in the item form and on the item page, with a remove button on its corner.
 - Receipt format and the print-after-sale checkbox moved to the top of Settings.
 - Checked with the rules tests and in Chrome, desktop and phone, with a stubbed image upload.
+
+## 2026-12-25 · Stock reset and duplicate checks
+
+- Settings has a danger zone for owners. It downloads a CSV per store, then removes every item with its stock, barcode, reference and supplier link in all stores, after the business name is typed. Sales, payments, customers, purchase costs, stock adjustments and raw materials stay, and `deletedItems` keeps the names History needs.
+- Items are deleted whole, in batches, so an interrupted reset can be run again. The backup of the main store lists every item; importing it does not restore images or the quantities of other stores.
+- Batch import refuses, before saving anything, a barcode that belongs to another item, and marks rows that share a name with another item.
+- Checked with the rules tests and in Chrome: 125 items in three stores deleted in about 7 seconds, dashboard figures unchanged, and the backup imported again.

@@ -7,7 +7,7 @@ import { checkout, propose, redeem, countStock, items, sellBasket, collectCash, 
 import { saveCustomer } from '../packages/contracts/customers.ts';
 import { convertQuote,saveQuote } from '../packages/contracts/quotes.ts';
 import { csvImportId,readTemplate } from '../packages/contracts/csv.ts';
-import { addMaterialEntry,addStockEntry,materialEntry,materialHeaders,nextCode,oldStockHeaders,stockEntry,stockHeaders } from '../packages/contracts/inventory.ts';
+import { addMaterialEntry,addStockEntry,materialEntry,materialHeaders,nextCode,oldStockHeaders,resetStock,stockSnapshot,stockEntry,stockHeaders } from '../packages/contracts/inventory.ts';
 
 let env, owner, cashier, second;
 const tenant = 'atlas';
@@ -607,4 +607,39 @@ test('a reference belongs to one item and the next code follows the latest item'
   assert.equal(nextCode([item('8',''),item('10','0099'),item('9','')],'barcode'),'0100');
   assert.equal(nextCode([item('1','7',5),item('2','6',1)],'reference'),'3');
   assert.equal(nextCode([item('MUG','',1)],'reference'),'MUG-1');
+});
+
+test('a stock reset removes every item in all stores, keeps sales and costs, and lets the same file be imported again',async()=>{
+  const bid='reset';
+  await env.withSecurityRulesDisabled(async context=>{
+    const db=context.firestore();
+    await setDoc(doc(db,'businesses',bid),{currency:'TND'});
+    await setDoc(ref(db,'stores','branch',bid),{name:'Branch'});
+    await setDoc(ref(db,'members','owner',bid),{active:true,role:'owner',register:'01'});
+    await setDoc(ref(db,'members','cashier',bid),{active:true,role:'cashier',job:'manager',store:'main',register:'02',tasks:['sales']});
+    await setDoc(ref(db,'products','legacy',bid),{name:'Legacy',price:1000,version:1,active:true,barcode:''});
+    await setDoc(ref(db,'barcodes','orphan',bid),{product:'gone'});
+  });
+  const entry=i=>stockEntry(['R'+i,'Item '+i,'','Supplier','2','1','19','5','0','B'+i],3);
+  for(let i=0;i<45;i++)await addStockEntry(owner,bid,'owner',i%3?'main':'branch',entry(i),'row'+i);
+  const id='sku_ROW1',before=(await getDoc(ref(owner,'products',id,bid))).data();
+  const sale=await sellBasket(owner,bid,'owner','01','main','TND',{id:'kept',lines:[{product:id,quantity:1,price:before.price,version:1}]},'cash',2000);
+  // One item cannot lose only part of itself, and a manager cannot delete anything.
+  await assertFails(deleteDoc(ref(owner,'references','r1',bid)));
+  await assertFails(deleteDoc(ref(owner,'barcodes','b1',bid)));
+  await assertFails(deleteDoc(stockDoc(owner,bid,'main',id)));
+  await assertFails(deleteDoc(stockDoc(owner,bid,'branch','sku_ROW0')));
+  await assertFails(deleteDoc(ref(owner,'productPrivate',id,bid)));
+  await assertFails(deleteDoc(ref(cashier,'products',id,bid)));
+  const snapshot=await stockSnapshot(owner,bid,['main','branch']);
+  assert.equal(snapshot.products.length,46);
+  await assertFails(resetStock(cashier,bid,'cashier',{...snapshot,owned:new Map([...snapshot.owned].map(([key,refs])=>[key,refs.map(row=>doc(cashier,row.path))]))}));
+  await resetStock(owner,bid,'owner',snapshot);
+  const after=await stockSnapshot(owner,bid,['main','branch']);
+  assert.equal(after.owned.size,0);
+  assert.deepEqual((await getDoc(ref(owner,'deletedItems',id,bid))).data(),{name:'Item 1',reference:'R1'});
+  await assertFails(setDoc(ref(cashier,'deletedItems',id,bid),{name:'Forged',reference:''}));
+  assert.equal((await getDoc(ref(owner,'sales','kept',bid))).data().total,2000);
+  assert.deepEqual(await reportProfit(owner,bid,[sale]),{amount:2000-1000-sale.lines[0].vatAmount,missingReceipts:0});
+  assert.equal(await addStockEntry(owner,bid,'owner','main',entry(1),'row1'),true);
 });

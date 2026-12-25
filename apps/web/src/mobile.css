@@ -273,3 +273,6 @@
   .finance-recap :is(th,td):first-child{text-align:start;white-space:normal;width:46%}
   .finance-recap tr{break-inside:avoid}
 }
+.danger-zone{border-color:var(--danger)}
+.danger-zone h2{color:var(--danger)}
+.owner-workspace .danger-zone .danger-fill{background:var(--danger);border-color:var(--danger);color:#fff}
