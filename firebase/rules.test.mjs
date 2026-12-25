@@ -51,6 +51,7 @@ function newProduct(id,data){
   return batch.commit();
 }
 
+import {clockTotals,hoursLabel,punch,readClock} from '../packages/contracts/clock.ts';
 test('A02–A05 checkout is atomic, retries are idempotent, and crossing is emitted once', async () => {
   await checkout(cashier,tenant,'cashier','01','TND',cart('cash'),'cash',15000);
   await checkout(cashier,tenant,'cashier','01','TND',cart('cash'),'cash',15000);
@@ -642,4 +643,41 @@ test('a stock reset removes every item in all stores, keeps sales and costs, and
   assert.equal((await getDoc(ref(owner,'sales','kept',bid))).data().total,2000);
   assert.deepEqual(await reportProfit(owner,bid,[sale]),{amount:2000-1000-sale.lines[0].vatAmount,missingReceipts:0});
   assert.equal(await addStockEntry(owner,bid,'owner','main',entry(1),'row1'),true);
+});
+
+test('workers add their own punches, nobody edits them, and hours leave out breaks',async()=>{
+  const bid='hours',own=(db,id='p1')=>doc(db,'businesses',bid,'members','cashier','clock',id);
+  await assert.rejects(punch(cashier,tenant,'cashier','main','in'),/PERMISSION_DENIED/,'a disabled worker cannot clock in');
+  await env.withSecurityRulesDisabled(async context=>{
+    const db=context.firestore();
+    await setDoc(doc(db,'businesses',bid),{currency:'TND'});
+    await setDoc(ref(db,'members','owner',bid),{active:true,role:'owner',register:'01'});
+    await setDoc(ref(db,'members','cashier',bid),{active:true,role:'cashier',register:'02'});
+  });
+  await punch(cashier,bid,'cashier','main','in');
+  await assertFails(setDoc(own(owner),{kind:'in',store:'main',createdAt:serverTimestamp()}));
+  await assertFails(setDoc(own(cashier),{kind:'in',store:'main',createdAt:Timestamp.fromMillis(1)}));
+  await assertFails(setDoc(own(cashier),{kind:'late',store:'main',createdAt:serverTimestamp()}));
+  await setDoc(own(cashier),{kind:'out',store:'main',createdAt:serverTimestamp()});
+  await assertFails(updateDoc(own(cashier),{kind:'in'}));
+  await assertFails(deleteDoc(own(cashier)));
+  await assertFails(deleteDoc(own(owner)));
+  assert.equal((await getDoc(own(owner))).data().kind,'out');
+  const h=3600000,day=[['in',8],['break',12],['back',12.5],['out',17]].map(([kind,at])=>({kind,at:at*h}));
+  const {spans,state}=readClock(day,20*h);
+  assert.equal(state,'off');
+  assert.deepEqual(clockTotals(spans,0,24*h),{work:8.5*h,rest:.5*h,breaks:1});
+  assert.equal(clockTotals(spans,10*h,24*h).work,6.5*h);
+  assert.equal(hoursLabel(8.5*h),'8 h 30');
+  assert.equal(readClock(day.slice(0,2),13*h).state,'break');
+  const forgot=readClock([{kind:'in',at:0},{kind:'in',at:30*h}],31*h);
+  assert.deepEqual([forgot.state,forgot.missed,clockTotals(forgot.spans,0,99*h).work],['working',true,h]);
+});
+
+test('the owner chooses the sales screen and turns credit off',async()=>{
+  const shop=db=>doc(db,'businesses',tenant);
+  await updateDoc(shop(owner),{salesView:'compact',credit:false});
+  await assertFails(updateDoc(shop(owner),{salesView:'huge'}));
+  await assertFails(updateDoc(shop(owner),{credit:'no'}));
+  await assertFails(updateDoc(shop(cashier),{salesView:'photo'}));
 });

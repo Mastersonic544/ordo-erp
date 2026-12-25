@@ -1,4 +1,5 @@
 import {createPortal} from 'react-dom';
+import {Donut,LineChart} from './Charts';
 import mark from '../../../assets/brand/ordo-mark.png?inline';
 import {language,tr} from '../../../packages/contracts/language';
 import {discountedLineTotal,money,paymentChannels,saleLines,type Business,type Payment,type Sale} from '../../../packages/contracts/model';
@@ -43,14 +44,21 @@ export function recapSections({sales,payments,bySale,nameOf,storeOf,bucket,timel
 }
 export const collectedBy=(payment:Payment&{recordedBy?:string})=>payment.recordedBy??payment.actor;
 
+// Time reads best as a line, shares as a donut, and only comparisons stay as bars.
 export function RecapCards({sections,business,ready}:{sections:RecapSection[];business:Business;ready:boolean}){
-  return <div className="module-columns finance-recap-cards">{sections.map(section=>{
-    const top=Math.max(1,...section.rows.map(row=>row.amount));
-    return <section className="panel module-card" key={section.title}><h2>{tr(section.title)}</h2>
-      {section.rows.length?<ul className="dashboard-bars">{section.rows.map(row=><li key={row.key}>
-        <div className="row between"><span>{row.label}<br/><small>{row.count} {tr(section.count).toLowerCase()}{row.collected!==undefined&&' · '+tr('Collected')+' '+money(row.collected,business)}</small></span><strong>{money(row.amount,business)}</strong></div>
+  const format=(amount:number)=>money(amount,business);
+  const kind=(section:RecapSection)=>section.label==='Period'?'line':section.label==='Payment method'?'donut':'bars';
+  const order={line:0,donut:1,bars:2};
+  return <div className="finance-charts">{[...sections].sort((a,b)=>order[kind(a)]-order[kind(b)]).map(section=>{
+    const top=Math.max(1,...section.rows.map(row=>row.amount)),shape=kind(section);
+    return <section className={'panel module-card finance-chart-'+shape} key={section.title}><h2>{tr(section.title)}</h2>
+      {!section.rows.length?<p className="empty">{ready?tr('No records in this period.'):'—'}</p>:
+      shape==='line'?<LineChart rows={section.rows} format={format} label={tr(section.title)}/>:
+      shape==='donut'?<Donut rows={section.rows} format={format}/>:
+      <ul className="dashboard-bars">{section.rows.slice(0,12).map(row=><li key={row.key}>
+        <div className="row between"><span>{row.label}<br/><small>{row.count} {tr(section.count).toLowerCase()}{row.collected!==undefined&&' · '+tr('Collected')+' '+format(row.collected)}</small></span><strong>{format(row.amount)}</strong></div>
         <div className="dashboard-bar" aria-hidden="true"><span style={{width:100*row.amount/top+'%'}}/></div>
-      </li>)}</ul>:<p className="empty">{ready?tr('No records in this period.'):'—'}</p>}
+      </li>)}</ul>}
     </section>;
   })}</div>;
 }

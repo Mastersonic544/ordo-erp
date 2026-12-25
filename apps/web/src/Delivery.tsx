@@ -115,15 +115,15 @@ export function Delivery({session,locations,sales=[],onReceipt}:{session:Session
     }));
   }
 
-  return <section className="workspace stack delivery-workspace">
-    <div className="module-heading row between wrap"><h1>{tr("Delivery")}</h1>
+  return <section className="module-page delivery-workspace">
+    <div className="module-heading"><h1>{tr("Delivery")}</h1>
       {owner&&<button className="primary" onClick={()=>{setOpen(!open);setSaleId('');}}><Icon name={open?'close':'plus'}/> {tr(open?'Cancel':'New delivery')}</button>}
     </div>
     {(error||task.message)&&<p className="error" role="alert">{tr(error||task.message)}</p>}
     {!owner&&notice&&<div className="panel row between" role="status"><strong>{notice}</strong><button className="flat" onClick={()=>setNotice('')}>{tr("Dismiss")}</button></div>}
     {!owner&&permission==='default'&&(native?.requestDeliveryAlerts||'serviceWorker' in navigator)&&
       <button className="flat delivery-alerts" onClick={()=>native?.requestDeliveryAlerts?native.requestDeliveryAlerts():void Notification.requestPermission().then(setPermission)}>{tr("Enable delivery alerts")}</button>}
-    {open&&owner&&<form className="panel stack" onSubmit={create}>
+    {open&&owner&&<form className="panel module-card" onSubmit={create}>
       <h2>{tr("New delivery")}</h2>
       <div className="form-fields">
         <label>{tr("Store")}<select value={formStore} onChange={e=>{setFormStore(e.target.value);setSaleId('');}}>{locations.map(location=><option key={location.id} value={location.id}>{location.name}</option>)}</select></label>
@@ -139,7 +139,7 @@ export function Delivery({session,locations,sales=[],onReceipt}:{session:Session
       {!available.length&&<p className="quiet">{tr("Give a worker at this store access to Delivery before assigning a delivery.")}</p>}
       <button className="primary" disabled={task.busy||!available.length}>{tr("Assign delivery")}</button>
     </form>}
-    <div className="form-fields">
+    <div className="panel module-filters">
       {owner&&<label>{tr("Store")}<select value={store} onChange={e=>setStore(e.target.value)}><option value="">{tr("All stores")}</option>{locations.map(location=><option key={location.id} value={location.id}>{location.name}</option>)}</select></label>}
       <label>{tr("Scheduled date")}<input type="date" value={day} onChange={event=>setDay(event.target.value)}/></label>
       <label>{tr("Status")}<select value={status} onChange={e=>setStatus(e.target.value as Status|'all')}><option value="all">{tr("All statuses")}</option>{Object.entries(statuses).map(([key,label])=><option key={key} value={key}>{tr(label)}</option>)}</select></label>
@@ -148,7 +148,7 @@ export function Delivery({session,locations,sales=[],onReceipt}:{session:Session
       <span>{tr(statuses[key])}</span><strong>{rows?counts[key]:'—'}</strong>
       <span className="delivery-meter" aria-hidden="true"><span style={{width:(scoped.length?100*counts[key]/scoped.length:0)+'%'}}/></span>
     </button>)}</div>
-    {current&&<article className="panel stack">
+    {current&&<article className="panel module-card">
       <div className="row between wrap"><h2>{current.customer}</h2><span className="tag">{tr(statuses[current.status])}</span></div>
       <dl className="detail"><dt>{tr("Delivery address")}</dt><dd>{current.address}</dd>
         {current.phone&&<><dt>{tr("Phone")}</dt><dd><a href={'tel:'+current.phone.replace(/[^+0-9]/g,'')}>{current.phone}</a></dd></>}
@@ -163,7 +163,7 @@ export function Delivery({session,locations,sales=[],onReceipt}:{session:Session
         {owner&&(current.status==='pending'||current.status==='out')&&<button className="danger" disabled={task.busy} onClick={()=>transition(current,'cancelled')}>{tr("Cancel delivery")}</button>}
       </div>
     </article>}
-    <section className="panel stack"><h2>{tr(owner?"Delivery queue":"My deliveries")}</h2>
+    <section className="panel module-card"><h2>{tr(owner?"Delivery queue":"My deliveries")}</h2>
       {rows?visible.length?<div className="lines">{visible.map(row=><button key={row.id} className="list-button" aria-expanded={selected===row.id} onClick={()=>{setSelected(selected===row.id?'':row.id);setNotice('');}}>
         <span><strong>{row.customer}</strong><br/><small>{row.scheduled} · {row.address}</small></span><span className="tag">{tr(statuses[row.status])}</span>
       </button>)}</div>:<p className="empty">{tr("No deliveries match these filters.")}</p>:!error&&<p role="status">{tr("Loading deliveries…")}</p>}

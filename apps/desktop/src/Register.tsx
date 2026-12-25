@@ -4,7 +4,7 @@ import { language,setLanguage,tr } from '../../../packages/contracts/language';
 import { useEffect,useMemo,useRef,useState,type ReactNode } from 'react';
 import { invoke,isTauri } from '@tauri-apps/api/core';
 import { signOut } from 'firebase/auth';
-import { basketLineLimit,canDo,collectCash,discountedLineTotal,money,paidAmount,parseMoney,paymentChannels,paymentRevisions,priceBasket,productReference,sellBasket,type Basket,type Payment,type PaymentChannel,type Product,type Sale,type SaleMethod } from '../../../packages/contracts/model';
+import { sellsOnCredit,basketLineLimit,canDo,collectCash,discountedLineTotal,money,paidAmount,parseMoney,paymentChannels,paymentRevisions,priceBasket,productReference,sellBasket,type Basket,type Payment,type PaymentChannel,type Product,type Sale,type SaleMethod } from '../../../packages/contracts/model';
 import { auth,db,Icon,Logo,MobileMenu,Connectivity,useFeed,useScanToSearch,useTask,refLabel,time,type Session } from '../../../packages/contracts/ui';
 import { cleanCustomerName,saveCustomer,watchCustomers,type Customer } from '../../../packages/contracts/customers';
 import { saveQuote,type Quote } from '../../../packages/contracts/quotes';
@@ -12,6 +12,7 @@ import { Quotes } from './Quotes';
 import { AutoPrintOption,BillFormatSelect,ReceiptDocument,useAutoPrint,useBillFormat,useBillTemplates } from '../../../packages/contracts/Bill';
 import type { BillSize,BillTemplate } from '../../../packages/contracts/billDefaults';
 import { BalancePayment } from './BalancePayment';
+import {TimeClock} from '../../../packages/contracts/TimeClock';
 import {printPage} from '../../../packages/contracts/pdfDelivery';
 import './register.css';
 
@@ -101,6 +102,7 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
   const lookup=query.trim().toLowerCase();
   const stocks=useMemo(()=>new Map(feed.stocks.map(row=>[row.id,row])),[feed.stocks]);
   const stock=(id:string)=>stocks.get(id);
+  const salesView=business.salesView??'photo';
   const currentStore=feed.stores.find(s=>s.id===store)?.name??business.storeName;
   const categories=[...new Set(feed.products.filter(p=>p.active).map(p=>p.category).filter(Boolean))].sort();
   const products=useMemo(()=>{
@@ -236,6 +238,7 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
     const charged=cardPayment&&given<total;
     const amount=charged?total:cardPayment?given:draft.received??(received.trim()&&(business.advanced||effectiveMethod==='cash')?parseMoney(received,business.exponent):(business.advanced?total:0));
     const saleMethod=draft.method??(total===0?'cash':business.advanced?(amount>=total?'cash':'deposit'):effectiveMethod);
+    if((saleMethod==='unpaid'||saleMethod==='deposit')&&!sellsOnCredit(business)&&!draft.method)throw Error('Selling on credit is turned off. The payment must cover the total.');
     if((saleMethod==='unpaid'||saleMethod==='deposit')&&!customer)throw Error('Enter the customer name for this credit sale.');
     if(saleMethod==='cash'&&amount<total)throw Error('Cash received must cover the total.');
     const paymentChannel=draft.method?draft.channel:charged?'card':business.advanced&&!['cash','card'].includes(channel)&&amount>0?channel:undefined;
@@ -288,7 +291,7 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
   const links=<>
       {allowSales&&<button className={view==='sales'||view==='history'?'selected':'flat'} onClick={()=>{setView('sales');setSelected('');task.clear();}}><Icon name="sales"/>{tr("Sales")}</button>}
       {allowDelivery&&<button className={view==='delivery'?'selected':'flat'} onClick={()=>setView('delivery')}><Icon name="delivery"/>{tr("Delivery")}</button>}
-      {allowQuotes&&<button className={view==='quotes'||quoting?'selected':'flat'} onClick={()=>{setLastQuote(undefined);setView('quotes');}}><Icon name="quote"/>{tr("Devis")}</button>}
+      {allowQuotes&&<button className={view==='quotes'||quoting?'selected':'flat'} onClick={()=>{setLastQuote(undefined);setView('quotes');}}><Icon name="quote"/>{tr("Quotes")}</button>}
       {staffManufacturing&&<button className={view==='manufacturing'?'selected':'flat'} onClick={()=>setView('manufacturing')}><Icon name="manufacturing"/>{tr("Manufacturing")}</button>}
       {allowCustomers&&<button className={view==='customers'?'selected':'flat'} onClick={()=>{task.clear();setView('customers');}}><Icon name="customers"/>{tr("Customers")}</button>}
       {!embedded&&<label>{tr("Language")}<select value={language()} onChange={e=>setLanguage(e.target.value==='fr'?'fr':'en')}><option value="en">English</option><option value="fr">Français</option></select></label>}
@@ -296,8 +299,8 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
       {!embedded&&<button className="logout" onClick={()=>void signOut(auth)}>{tr("Sign out")}</button>}
     </>;
   return <div className={embedded?'register embedded-register':'register'+(phone()?' native-phone':'')}>{!embedded&&<header className="row between wrap"><div className="row wrap"><MobileMenu>{links}</MobileMenu><Logo/><span className="muted">{currentStore}</span></div>
-    <div className="row"><span>Register {member.register}</span><Connectivity online={online} loading={loading}/></div></header>}
-    {embedded&&<div className="embedded-top">{storePicker}<div className="embedded-tabs">{links}</div>{allowSales&&<button type="button" className="flat embedded-receipts" onClick={()=>quoting?setView('quotes'):openHistory()}>{tr(quoting?"All quotes":"Receipts")}</button>}</div>}
+    <div className="row wrap"><TimeClock session={session} online={online}/><span>{tr('Register')} {member.register}</span><Connectivity online={online} loading={loading}/></div></header>}
+    {embedded&&<div className="embedded-top">{storePicker}<div className="embedded-tabs">{links}</div>{allowSales&&<button type="button" className="flat edit-item embedded-receipts" onClick={()=>quoting?setView('quotes'):openHistory()}><svg className="edit-item-border" aria-hidden="true"><rect/></svg><span>{tr(quoting?"All quotes":"Receipts")}</span></button>}</div>}
     {!embedded&&<aside className="rail" aria-label={tr("Register navigation")}>{links}</aside>}
     <Content className="register-content">
       {(error||task.message)&&<p className="error" role="alert">{tr(error||task.message)}</p>}
@@ -336,17 +339,17 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
             <select aria-label={tr("Category")} value={category} onChange={e=>setCategory(e.target.value)}><option value="">{tr("All categories")}</option>{categories.map(x=><option key={x}>{x}</option>)}</select>
             {phone()?<button type="button" onClick={()=>phone()?.scanBarcode()}><Icon name="barcode"/> {tr("Scan barcode")}</button>:<Scanner onFound={addBarcode}/>}</form>
             <div className="body-rows">
-              {products.length>0?<ul className="catalog-grid">{products.map(product=>{
+              {products.length>0?<ul className={'catalog-grid catalog-'+salesView}>{products.map(product=>{
                 const quantity=lines.find(line=>line.product===product.id)?.quantity??0;
                 const available=stock(product.id)?.quantity??0;
                 const canAdd=ready&&!task.busy&&!draft?.method&&quantity<Math.min(available,999)&&(quantity>0||lines.length<basketLineLimit);
                 return <li key={product.id}><button type="button" className="catalog-item" disabled={!canAdd}
                   aria-label={(language()==='fr'?'Ajouter ':'Add ')+product.name} onClick={()=>add(product)}>
-                  <ItemImage className="catalog-thumb" src={product.image} alt={product.name}/>
-                  <strong>{product.name}</strong>{product.category&&<small>{product.category}</small>}{productReference(product)&&<small className="catalog-ref">{tr("Ref.")} {productReference(product)}</small>}
+                  {salesView==='photo'&&<ItemImage className="catalog-thumb" src={product.image} alt={product.name}/>}
+                  <strong>{product.name}</strong>{salesView!=='compact'&&product.category&&<small>{product.category}</small>}{salesView!=='compact'&&productReference(product)&&<small className="catalog-ref">{tr("Ref.")} {productReference(product)}</small>}
                   <span className="catalog-meta"><strong>{moneyOf(product.price)}</strong>
-                    <span className={available<=quantity?'warn':'muted'}>{available===0?'Out of stock':available<=quantity?'All in cart':available+(language()==='fr'?' en stock':' in stock')}</span></span>
-                  <span className="catalog-action">{quantity>0?quantity+(language()==='fr'?' dans le panier':' in cart'):available>0?'Add to cart':'Unavailable'}{canAdd&&<span aria-hidden="true">+</span>}</span>
+                    {(salesView!=='compact'||available<=quantity)&&<span className={available<=quantity?'warn':'muted'}>{available===0?tr('Out of stock'):available<=quantity?tr('All in cart'):available+(language()==='fr'?' en stock':' in stock')}</span>}</span>
+                  {(salesView!=='compact'||quantity>0)&&<span className="catalog-action">{quantity>0?quantity+(language()==='fr'?' dans le panier':' in cart'):available>0?tr('Add to cart'):tr('Unavailable')}{canAdd&&<span aria-hidden="true">+</span>}</span>}
                 </button></li>;
               })}</ul>:<p className="empty" role="status">{loading?tr("Loading items…"):tr("No matching items.")}</p>}
             </div>
@@ -357,7 +360,7 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
               {draft&&<DiscountField label={tr("Basket discount")} currency={business.currency} exponent={business.exponent}
                 amount={draft.basketDiscount} rate={draft.basketDiscountBps} disabled={!!draft.method||task.busy} onApply={changeDiscount}/>}
               {subtotal>total&&<small>{tr("Subtotal before basket discount")} {moneyOf(subtotal)}</small>}
-              {!business.advanced&&<label>{tr("Payment method")}<select disabled={!!draft?.method||task.busy} value={effectiveMethod==='unpaid'?'unpaid':activeChannel} onChange={e=>{setMethod(e.target.value==='unpaid'?'unpaid':'cash');setChannel(e.target.value==='card'?'card':'cash');}}><option value="cash">{tr("Cash")}</option><option value="card">{tr("Card")}</option><option value="unpaid">{tr("On account")}</option></select></label>}
+              {!business.advanced&&<label>{tr("Payment method")}<select disabled={!!draft?.method||task.busy} value={effectiveMethod==='unpaid'?'unpaid':activeChannel} onChange={e=>{setMethod(e.target.value==='unpaid'?'unpaid':'cash');setChannel(e.target.value==='card'?'card':'cash');}}><option value="cash">{tr("Cash")}</option><option value="card">{tr("Card")}</option>{sellsOnCredit(business)&&<option value="unpaid">{tr("On account")}</option>}</select></label>}
               {draft&&<label>{tr(needsCustomer?"Customer name (required)":"Customer name (optional)")}<input maxLength={120} value={draft.customer??''} disabled={!!draft.method||task.busy} onChange={e=>setDraft({...draft,customer:e.target.value,customerId:undefined})}/></label>}
               {draft&&business.advanced&&<>
                 {!draft.customerId&&!draft.method&&matches.length>0&&<ul className="customer-matches" aria-label={tr("Matching customers")}>{matches.map(customer=><li key={customer.id}>
@@ -380,16 +383,16 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
                 {allowQuotes&&<button className={quoting?'primary':undefined} disabled={!draft||!customerInput||!online||task.busy||!!draft.method} onClick={()=>void task.run(quote)}>{tr("Create quote")}</button>}
               </div>
             </section>
-            {last&&!quoting&&<div className="panel row between wrap sale-complete"><p className="ok" role="status">Sale recorded · {refLabel(last.id)}</p>
+            {last&&!quoting&&<div className="panel row between wrap sale-complete"><p className="ok" role="status">{tr('Sale recorded')} · {refLabel(last.id)}</p>
               {last.method==='cash'&&last.received>last.total&&<div className="cash-back"><span>{tr("Cash back")}</span><strong>{moneyOf(last.received-last.total)}</strong></div>}<div className="row wrap"><button onClick={()=>openHistory(last.id)}>{tr("Open receipt")}</button><button onClick={printPage}>{tr("Print receipt")}</button></div></div>}
-              <section className="panel basket"><div className="row between"><h2>{tr("Cart")}</h2><small aria-live="polite">{lines.reduce((sum,line)=>sum+line.quantity,0)} items</small></div>
+              <section className="panel basket"><div className="row between"><h2>{tr("Cart")}</h2><small aria-live="polite">{lines.reduce((sum,line)=>sum+line.quantity,0)} {tr('items')}</small></div>
                 {lines.length===0?<p className="empty">{tr("Choose an item from the list or scan its barcode.")}</p>:
                   <div className="lines">{/* Newest first here; the receipt keeps the order of the sale. */lines.map((line,index)=>{
                     const name=feed.products.find(product=>product.id===line.product)?.name??line.product;
                     const locked=task.busy||!!draft?.method;
                     const max=Math.min(999,stock(line.product)?.quantity??0);
                     return <div className="row between wrap basket-line" key={line.product}>
-                      <div><strong>{name}</strong><br/><small>{moneyOf(line.price)} each</small></div>
+                      <div><strong>{name}</strong><br/><small>{moneyOf(line.price)} {tr('each')}</small></div>
                       <div className="row cart-controls">
                         <div className="quantity-controls" role="group" aria-label={'Quantity for '+name}>
                           <button aria-label={'Decrease quantity of '+name} disabled={locked||line.quantity===1} onClick={()=>changeQuantity(line.product,line.quantity-1)}>−</button>

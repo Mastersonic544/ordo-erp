@@ -5,17 +5,18 @@ import { isTauri } from '@tauri-apps/api/core';
 import { useEffect,useMemo,useState,type FormEvent } from 'react';
 import { deleteApp,initializeApp } from 'firebase/app';
 import { createUserWithEmailAndPassword,deleteUser,inMemoryPersistence,sendPasswordResetEmail,setPersistence,signInWithEmailAndPassword } from 'firebase/auth';
-import { collection,getDocFromServer,onSnapshot,runTransaction,writeBatch } from 'firebase/firestore';
+import { collection,getDocFromServer,getDocs,onSnapshot,runTransaction,serverTimestamp,writeBatch } from 'firebase/firestore';
 import { makeAuth,parseMoney,productReference,referenceKey,storeDoc,tokens,usingEmulators,workerTasks,workerPresets,type Product,type Membership,type WorkerTask,type WorkerJob } from '../../../packages/contracts/model';
 import { auth,db,Icon,useTask,type Session } from '../../../packages/contracts/ui';
 import { parseVatRate,tunisiaVatRates } from '../../../packages/contracts/vat';
 import {activity,importantEvent} from '../../../packages/contracts/activity';
 import {SupplierInput} from './Suppliers';
+import {WorkerStats} from './WorkerStats';
 import {addStockEntry,nextCode,stockEntry} from '../../../packages/contracts/inventory';
 
 type Store = {id:string;name:string};
 type Cashier = Membership&{id:string;email?:string;name?:string};
-const taskLabels:Record<WorkerTask,string>={sales:'Sales and receipts',customers:'Customers',quotes:'Devis',manufacturing:'Manufacturing',delivery:'Delivery'};
+const taskLabels:Record<WorkerTask,string>={sales:'Sales and receipts',customers:'Customers',quotes:'Quotes',manufacturing:'Manufacturing',delivery:'Delivery'};
 const jobs:Record<WorkerJob,string>={cashier:'Cashier',manager:'Manager',manufacturer:'Manufacturer',delivery:'Delivery worker'};
 
 function WorkerPermissions({member}:{member?:Membership}){
@@ -76,6 +77,16 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
   }
   const value=(data:FormData,name:string)=>String(data.get(name)??'').trim();
   const locationField=(initial=initialStore)=> <label>{tr("Store")}<select name="store" defaultValue={initial}>{locations.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>;
+  // A new name typed on an item also joins the supplier directory.
+  async function rememberSupplier(name:string){
+    if(!name||session.member.role!=='owner')return;
+    const known=await getDocs(collection(db,'businesses',bid,'suppliers'));
+    if(known.docs.some(row=>String(row.data().name).toLowerCase()===name.toLowerCase()))return;
+    const batch=writeBatch(db);
+    batch.set(storeDoc(db,bid,'suppliers',crypto.randomUUID()),{name,email:'',phone:'',address:'',notes:'',active:true,updatedAt:serverTimestamp()});
+    batch.set(...activity(db,bid,session.user.uid,'Supplier added',name));
+    await batch.commit();
+  }
   async function addItem(data:FormData) {
     const field=(name:string)=>value(data,name);
     const supply=field('supplier');
@@ -116,11 +127,13 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
         t.set(...event);
         if(item.active&&!active)t.set(...importantEvent(db,bid,session.user.uid,'activity',event[0].id));
       });
+      await rememberSupplier(supply);
       return 'Item updated.';
     }
     const entry=stockEntry([reference,field('name'),field('category'),supply,field('price'),field('unitCost'),
       rate==='custom'?field('customVat'):rate,field('quantity'),field('threshold'),field('barcode')],business.exponent);
     await addStockEntry(db,bid,session.user.uid,field('store'),{...entry,image});
+    await rememberSupplier(supply);
     return 'Item added.';
   }
   async function addCashier(data:FormData){
@@ -225,8 +238,7 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
       </form>}
     </div>:<p role="status">{tr(staff?"Cashier unavailable.":"Loading cashier…")}</p>}
   </div>;
-  return <div className="module-page"><div className="module-heading"><h1>{tr(mode==='item'?(item?'Edit item':'Add item'):mode==='staff'?'Workers':'Stores')}</h1>
-    {mode==='staff'&&<a className="module-inline supplier-shortcut" href="#/suppliers"><Icon name="stock"/> {tr("Manage suppliers")}</a>}</div>
+  return <div className="module-page"><div className="module-heading"><h1>{tr(mode==='item'?(item?'Edit item':'Add item'):mode==='staff'?'Workers':'Stores')}</h1></div>
     {task.message&&<p role="alert" className="error">{tr(task.message)}</p>}{notice&&<p role="status" className="ok">{tr(notice)}</p>}
     <div className={mode==='item'?'item-editor':'stack management-directory'}>
     {mode==='item'?<form className="panel module-card module-form item-form" onSubmit={e=>submit(e,addItem)}>
@@ -273,10 +285,11 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
       })}><h2>{tr("Add store")}</h2><label>{tr("Store name")}<input name="name" maxLength={100} required/></label><button className="primary" disabled={!online||task.busy}>{tr("Add store")}</button></form>
       }<div className="lines">{locations.map(location=><button className="list-button" key={location.id} onClick={()=>onStore?.(location.id)}>
         <strong>{location.name}</strong><span className="quiet module-row-value">{tr("Overview")}<Icon name="chevron"/></span></button>)}</div></section>}
-      {mode==='staff'&&<><section className="module-metrics" aria-label={tr("Key metrics")}>
+      {mode==='staff'&&<><section className="module-metrics finance-metrics" aria-label={tr("Key metrics")}>
         {Object.entries(jobs).map(([key,label])=><article className="panel module-metric" key={key}><span className="module-icon"><Icon name="workers"/></span><span>{tr(label)}</span><strong>{staff?.filter(row=>row.active&&(row.job??'cashier')===key).length??'—'}</strong></article>)}
         <article className="panel module-metric"><span className="module-icon"><Icon name="history"/></span><span>{tr("Disabled")}</span><strong>{staff?.filter(row=>!row.active).length??'—'}</strong></article>
       </section>
+      {staff&&<WorkerStats session={session} workers={staff} onOpen={onStaff}/>}
       <section className="panel module-card"><div className="row between wrap"><div className="module-card-heading"><Icon name="workers"/><h2>{tr("Worker access")}</h2></div>
         <button type="button" className="module-inline" aria-expanded={managementForm==='worker'} onClick={()=>setManagementForm(managementForm==='worker'?undefined:'worker')}><Icon name="plus"/>{tr("Add worker")}</button></div>
       {managementForm==='worker'&&<form className="module-detail stack" onSubmit={e=>submit(e,async fields=>{const result=await addCashier(fields);setManagementForm(undefined);return result;})}><h2>{tr("Add worker")}</h2><div className="item-fields">{locationField()}

@@ -62,7 +62,9 @@ service cloud.firestore {
       }
       allow get: if active();
       allow update: if owner()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','receiptLogo','receiptWidth','advanced','manufacturing','alertStock','alertActivity','alertOverdue','alertDigest'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','receiptLogo','receiptWidth','advanced','manufacturing','alertStock','alertActivity','alertOverdue','alertDigest','credit','salesView'])
+        && request.resource.data.get('credit',true) is bool
+        && request.resource.data.get('salesView','photo') in ['compact','detailed','photo']
         && request.resource.data.name is string && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 100
         && request.resource.data.get('receiptLogo','') is string
         && request.resource.data.get('receiptLogo','').size() <= 140000
@@ -73,6 +75,13 @@ service cloud.firestore {
         && request.resource.data.get('alertStock',true) is bool && request.resource.data.get('alertActivity',true) is bool
         && request.resource.data.get('alertOverdue',true) is bool && request.resource.data.get('alertDigest',false) is bool;
       match /members/{uid} {
+        // Working hours: each person adds their own punches at the server's time, and nobody edits them.
+        match /clock/{punch} {
+          allow get, list: if owner() || (active() && request.auth.uid == uid);
+          allow create: if active() && request.auth.uid == uid && request.resource.data.keys().hasOnly(['kind','store','createdAt'])
+            && request.resource.data.kind in ['in','break','back','out'] && atStore(request.resource.data.store)
+            && timestamp(request.resource.data.createdAt);
+        }
         allow get: if request.auth != null && (request.auth.uid == uid || owner());
         allow list: if owner();
         allow create, update: if owner() && id(uid)

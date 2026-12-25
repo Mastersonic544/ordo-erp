@@ -1,12 +1,14 @@
 import {useEffect,useState} from 'react';
 import {collection,getDoc,onSnapshot,orderBy,query,Timestamp,where} from 'firebase/firestore';
-import {tr} from '../../../packages/contracts/language';
+import {language,tr} from '../../../packages/contracts/language';
 import {canDo,money,paymentLabel,saleLines,storeDoc,type Count,type Payment,type Product,type Sale} from '../../../packages/contracts/model';
 import {type Quote} from '../../../packages/contracts/quotes';
 import {type Activity} from '../../../packages/contracts/activity';
+import {printPage} from '../../../packages/contracts/pdfDelivery';
+import {cell,saveCsv} from './StockExport';
 import {db,ownRecords,refLabel,time,useWorkerNames,type Session} from '../../../packages/contracts/ui';
 
-const categories=['All','Inventory','Sales','Payments','Devis','Administration'];
+const categories=['All','Inventory','Sales','Payments','Quotes','Administration'];
 type Group='activity'|'sales'|'stockCounts'|'payments'|'quotes';
 type Entry={key:string;actor:string;store?:string;category:string;title:string;detail:string;createdAt:Timestamp;receipt?:string};
 
@@ -58,22 +60,27 @@ export function History({session,stores,products,openReceipt}:{session:Session;s
     ...((results.payments??[]) as (Payment&{recordedBy?:string;store?:string})[]).map(row=>({key:'p'+row.id,actor:row.recordedBy??row.actor,
       store:row.store??saleStores.get(row.saleId??row.id),category:'Payments',title:tr('Payment')+' · '+paymentLabel(row),detail:format(row.amount),
       createdAt:row.createdAt,receipt:row.saleId??row.id})),
-    ...((results.quotes??[]) as Quote[]).map(row=>({key:'q'+row.id,actor:row.actor,store:row.store,category:'Devis',title:tr('Quote')+' '+refLabel(row.id),
+    ...((results.quotes??[]) as Quote[]).map(row=>({key:'q'+row.id,actor:row.actor,store:row.store,category:'Quotes',title:tr('Quote')+' '+refLabel(row.id),
       detail:row.customer+' · '+format(row.total),createdAt:row.createdAt})),
   ];
   const seen=entries.filter(row=>row.createdAt&&(store?row.store===store:owner||stores.some(location=>location.id===(row.store??'main')))&&(kind==='All'||row.category===kind))
     .filter(row=>{const day=dateInStore(row.createdAt.toDate());return day>=from&&day<=to;})
     .sort((left,right)=>right.createdAt.toMillis()-left.createdAt.toMillis());
-  return <div className="stack"><h1>{tr("History")}</h1>
-    <div className="form-fields"><label>{tr("From")}<input type="date" value={from} onChange={event=>setFrom(event.target.value)}/></label>
+  const storeName=(id?:string)=>stores.find(location=>location.id===id)?.name??'';
+  const exportCsv=()=>saveCsv('ordo-history-'+from+'-'+to+'.csv','\uFEFF'+[['Date','Category','Activity','Details','Store','Worker'].map(tr),
+    ...seen.map(row=>[time(row.createdAt,business),tr(row.category),row.title,row.detail,storeName(row.store),workers[row.actor]??row.actor])]
+    .map(row=>row.map(cell).join(language()==='fr'?';':',')).join('\r\n')+'\r\n');
+  return <div className="module-page history-page"><div className="module-heading"><h1>{tr("History")}</h1></div>
+    <div className="panel module-filters"><label>{tr("From")}<input type="date" value={from} onChange={event=>setFrom(event.target.value)}/></label>
       <label>{tr("To")}<input type="date" value={to} min={from} onChange={event=>setTo(event.target.value)}/></label>
       <label>{tr("Activity")}<select value={kind} onChange={event=>setKind(event.target.value)}>{categories.map(value=><option value={value} key={value}>{tr(value)}</option>)}</select></label>
       <label>{tr("Store")}<select value={store} onChange={event=>setStore(event.target.value)}><option value="">{tr("All stores")}</option>{stores.map(location=><option key={location.id} value={location.id}>{location.name}</option>)}</select></label>
+      <div className="module-actions filter-actions"><button disabled={!seen.length} onClick={exportCsv}>{tr("Export CSV")}</button><button disabled={!seen.length} onClick={printPage}>{tr("Print or save PDF")}</button></div>
     </div>
     {error?<p className="error" role="alert">{tr(error)}</p>:<div className="panel dashboard-card lines">
       {seen.length?seen.map(row=><article className="head row between wrap" key={row.key}>
         <div><strong>{row.title}</strong><p>{row.detail}</p>
-          <small>{[time(row.createdAt,business),stores.find(location=>location.id===row.store)?.name,workers[row.actor]??row.actor].filter(Boolean).join(' · ')}</small></div>
+          <small>{[time(row.createdAt,business),storeName(row.store),workers[row.actor]??row.actor].filter(Boolean).join(' · ')}</small></div>
         {row.receipt&&<button onClick={()=>openReceipt(row.receipt!)}>{tr("Open receipt")}</button>}
       </article>):<p className="quiet">{tr(Object.keys(results).length===groups.length?"No activity in this view.":"Loading history…")}</p>}
     </div>}

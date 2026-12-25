@@ -10,7 +10,7 @@ call npx tsc >> %LOG% 2>&1 || goto failed
 call npm run build:web >> %LOG% 2>&1 || goto failed
 echo Pushing to GitHub main...
 git add -A >> %LOG% 2>&1 || goto failed
-git diff --cached --quiet || git commit -m "Add a stock reset with backup, and catch duplicates before a batch import" >> %LOG% 2>&1 || goto failed
+git diff --cached --quiet || git commit -m "Rework the screens, add sales views, clock-in, suppliers tab, credit switch and update banner" >> %LOG% 2>&1 || goto failed
 git push origin main >> %LOG% 2>&1 || goto failed
 echo PUSHED >> %LOG%
 echo Publishing the database rules...
@@ -21,7 +21,6 @@ cd apps\web
 call npx --yes wrangler deploy >> %LOG% 2>&1 || goto failed
 echo LIVE >> %LOG%
 echo Done. Open https://ordo.yassdh544.workers.dev
-pause
 exit /b 0
 :failed
 echo FAILED >> %LOG%

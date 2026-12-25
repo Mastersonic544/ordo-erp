@@ -386,8 +386,146 @@ Finances|Finances
 Add supplier bill|Ajouter une facture fournisseur
 Sales billed|Ventes facturées
 Payments collected|Règlements encaissés
-Customer receivables|Créances clients
-Overdue receivables|Créances en retard
+Customers who owe you|Clients qui vous doivent
+Late customer payments|Paiements clients en retard
+Clock in|Pointer l’arrivée
+Clock out|Pointer le départ
+Break|Pause
+Back to work|Reprendre
+Hours and productivity|Heures et productivité
+Hours worked|Heures travaillées
+Break time|Temps de pause
+Breaks|Pauses
+break|pause
+breaks|pauses
+No break taken|Aucune pause
+Forgot to clock out|Départ non pointé
+Working|Au travail
+On a break|En pause
+per hour|par heure
+7 days|7 jours
+30 days|30 jours
+Working hours could not be loaded.|Les heures de travail n’ont pas pu être chargées.
+Off|Arrêt
+On|Marche
+Line|Ligne
+Suppliers|Fournisseurs
+Supplier records could not be loaded.|Les fournisseurs n’ont pas pu être chargés.
+Invoice details saved.|Informations de facturation enregistrées.
+Send password reset|Envoyer la réinitialisation
+Sale|Vente
+Stock adjustment|Ajustement de stock
+History|Historique
+From|Du
+To|Au
+Activity|Activité
+Delete|Supprimer
+Dismiss|Ignorer
+None|Aucun
+Status|Statut
+Updated|Mis à jour
+Phone notifications|Notifications du téléphone
+Turn off background alerts|Désactiver les alertes en arrière-plan
+Enable background alerts|Activer les alertes en arrière-plan
+Unit|Unité
+Day|Jour
+Recorded by|Enregistré par
+Register|Caisse
+Matricule fiscal (MF)|Matricule fiscal (MF)
+Camera unavailable. Enter the barcode manually.|Caméra indisponible. Saisissez le code-barres.
+Item added|Article ajouté
+Item edited|Article modifié
+Item archived|Article archivé
+Item restored|Article restauré
+Store added|Magasin ajouté
+Cashier added|Employé ajouté
+Cashier details updated|Fiche employé modifiée
+Cashier access disabled|Accès employé désactivé
+Cashier access restored|Accès employé rétabli
+Cashier sign-in updated|Connexion employé modifiée
+Customer added|Client ajouté
+Customer edited|Client modifié
+Business settings updated|Paramètres de l’entreprise modifiés
+Supplier added|Fournisseur ajouté
+Supplier edited|Fournisseur modifié
+Supplier archived|Fournisseur archivé
+Supplier restored|Fournisseur restauré
+The payment exceeds the current balance.|Le paiement dépasse le solde.
+Available stock is below the requested quantity.|Le stock disponible est inférieur à la quantité demandée.
+Enter the customer name for this credit sale.|Saisissez le nom du client pour cette vente à crédit.
+Enter the customer name for an unpaid sale.|Saisissez le nom du client pour une vente impayée.
+Cash received must cover the total.|Le montant reçu doit couvrir le total.
+Enter a customer name.|Saisissez un nom de client.
+Enter a valid customer name.|Saisissez un nom de client valide.
+Wait for the customer list to load.|Attendez le chargement de la liste des clients.
+Ask the owner to add this customer before checkout.|Demandez au propriétaire d’ajouter ce client.
+Check the proposed deposit.|Vérifiez l’acompte proposé.
+Enter the supplier name.|Saisissez le nom du fournisseur.
+Enter an item name and a valid selling price.|Saisissez un nom d’article et un prix de vente valide.
+Use 1 to 80 letters, digits, hyphens or underscores for the barcode.|Le code-barres accepte 1 à 80 lettres, chiffres, tirets ou soulignés.
+The item changed. Reopen it and try again.|L’article a changé. Rouvrez-le et réessayez.
+This account already belongs to this business.|Ce compte appartient déjà à cette entreprise.
+Enter a supplier, reference and positive amount.|Saisissez un fournisseur, une référence et un montant positif.
+Enter an amount within the outstanding bill balance.|Saisissez un montant dans la limite du solde.
+Enter a quantity.|Saisissez une quantité.
+Choose a PNG, JPEG or WebP under 10 MB.|Choisissez une image PNG, JPEG ou WebP de moins de 10 Mo.
+Choose a PNG, JPEG or WebP image.|Choisissez une image PNG, JPEG ou WebP.
+Choose an image under 10 MB.|Choisissez une image de moins de 10 Mo.
+Choose a smaller receipt image.|Choisissez une image plus petite.
+The image could not be read.|L’image n’a pas pu être lue.
+The image could not be prepared.|L’image n’a pas pu être préparée.
+Enter the business name.|Saisissez le nom de l’entreprise.
+Enter a valid amount received.|Saisissez un montant reçu valide.
+Price or product changed. Re-add the item.|Le prix ou l’article a changé. Ajoutez-le de nouveau.
+Insufficient current stock.|Stock insuffisant.
+Check cash received.|Vérifiez le montant reçu.
+This receipt is already settled.|Ce reçu est déjà réglé.
+Enter a valid payment amount.|Saisissez un montant de paiement valide.
+Sign in to continue.|Connectez-vous pour continuer.
+Select or create a customer for this sale.|Sélectionnez ou créez un client pour cette vente.
+Select or create a customer for this quote.|Sélectionnez ou créez un client pour ce devis.
+Check the items in this basket.|Vérifiez les articles du panier.
+This sale has already been paid.|Cette vente est déjà payée.
+Stock already matches those values.|Le stock correspond déjà à ces valeurs.
+There is insufficient raw material.|Matière première insuffisante.
+Choose a raw material.|Choisissez une matière première.
+The customer changed. Reopen their profile.|Le client a changé. Rouvrez sa fiche.
+That customer name may already be in use. Add a distinguishing name or number.|Ce nom de client existe peut-être déjà. Ajoutez un élément distinctif.
+The operation was denied. Check your access and whether the record changed.|Opération refusée. Vérifiez votre accès et si l’élément a changé.
+Connection lost. Reconnect and retry.|Connexion perdue. Reconnectez-vous et réessayez.
+Add to cart|Ajouter au panier
+All in cart|Tout dans le panier
+Unavailable|Indisponible
+Sale recorded|Vente enregistrée
+items|articles
+each|l’unité
+Balances by customer|Soldes par client
+Largest|Plus élevés
+Oldest|Plus anciens
+More figures|Plus de chiffres
+Export CSV|Exporter en CSV
+Print or save PDF|Imprimer ou enregistrer en PDF
+Details|Détails
+Worker|Employé
+Missing price|Prix manquant
+Hidden from Sales until fixed.|Masqué dans Ventes jusqu’à correction.
+Still shown in Sales.|Toujours visible dans Ventes.
+Open the menu|Ouvrir le menu
+Close the menu|Réduire le menu
+Sales screen|Écran de vente
+Compact|Compact
+Detailed|Détaillé
+Photo|Photo
+Name and price only. Fastest for scanning.|Nom et prix seulement. Le plus rapide pour scanner.
+Reference, category and stock, no picture.|Référence, catégorie et stock, sans image.
+Large pictures, for picking by eye.|Grandes images, pour choisir à l’œil.
+A new version of ORDO is ready.|Une nouvelle version d’ORDO est prête.
+Update now|Mettre à jour
+Customers can owe money|Les clients peuvent payer plus tard
+Off hides balances and refuses unpaid sales. Existing debts stay saved.|Désactivé : masque les soldes et refuse les ventes impayées. Les dettes existantes restent enregistrées.
+Selling on credit is turned off. The payment must cover the total.|La vente à crédit est désactivée. Le paiement doit couvrir le total.
+Receipt printing on this device|Impression des reçus sur cet appareil
+Notifications on this device|Notifications sur cet appareil
 Supplier payables|Dettes fournisseurs
 Due date|Échéance
 Save bill|Enregistrer la facture

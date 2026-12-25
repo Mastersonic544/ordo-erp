@@ -1,6 +1,9 @@
 import {Scanner,BarcodeField} from '../../../packages/contracts/Barcode';
 import {ItemPhoto} from './ItemPhoto';
+import {TimeClock} from '../../../packages/contracts/TimeClock';
 import {DangerZone} from './DangerZone';
+import {SalesViewCards} from './SalesViewCards';
+import {UpdateBanner} from './UpdateBanner';
 import {ItemImage} from '../../../packages/contracts/ItemImage';
 import {AutoPrintOption,BillFormatSelect,useAutoPrint,useBillFormat,useBillTemplates} from '../../../packages/contracts/Bill';
 import {BillStudio} from './BillStudio';
@@ -10,7 +13,7 @@ import { language,setLanguage,subscribeLanguage,tr } from '../../../packages/con
 import { useEffect,useMemo,useRef,useState,useSyncExternalStore } from 'react';
 import { collection,getDocFromServer,onSnapshot,orderBy,query,runTransaction,where,Timestamp } from 'firebase/firestore';
 import { signOut } from 'firebase/auth';
-import { canDo,collectCash,countStock,money,paidAmount,paymentRevisions,parseUnitCost,productReference,reportProfit,saleLines,storeDoc,type Product,type Stock,type Sale,type Payment } from '../../../packages/contracts/model';
+import { sellsOnCredit,canDo,collectCash,countStock,money,paidAmount,paymentRevisions,parseUnitCost,productReference,reportProfit,saleLines,storeDoc,type Product,type Stock,type Sale,type Payment } from '../../../packages/contracts/model';
 import { auth,db,Icon,Logo,MobileMenu,Connectivity,SignIn,SessionWait,time,refLabel,rememberedBusiness,useAuth,useFeed,useSession,useTask,useScanToSearch,ownRecords,type Session } from '../../../packages/contracts/ui';
 import '../../../packages/design-tokens/base.css';
 import './mobile.css';
@@ -65,12 +68,12 @@ function Owner({session}:{session:Session}){
   const memberStore=session.member.store??'main';
   const manufacturingEnabled=!!(b.advanced&&b.manufacturing);
   const navigation=isOwner?[...navs.slice(0,2),['delivery','Delivery'],navs[2],...(manufacturingEnabled?[['manufacturing','Manufacturing']]:[]),
-    ...(b.advanced?[['customers','Customers'],['quotes','Devis'],['finances','Finances']]:[]),['history','History'],
+    ...(b.advanced?[['customers','Customers']]:[]),['suppliers','Suppliers'],...(b.advanced?[['quotes','Quotes'],['finances','Finances']]:[]),['history','History'],
     ['stores','Stores'],['workers','Workers'],['more','Settings']]:
     [...navs.slice(0,2),...(canDo(session.member,'delivery')?[['delivery','Delivery']]:[]),navs[2],
       ...(manufacturingEnabled?[['manufacturing','Manufacturing']]:[]),
       ...(b.advanced&&canDo(session.member,'customers')?[['customers','Customers']]:[]),
-      ...(b.advanced&&canDo(session.member,'quotes')?[['quotes','Devis']]:[]),['history','History'],['more','Settings']];
+      ...(b.advanced&&canDo(session.member,'quotes')?[['quotes','Quotes']]:[]),['history','History'],['more','Settings']];
   const {feed,online,loading,error}=useFeed(session);
   const templates=useBillTemplates(bid);
   const [billSize,setBillSize]=useBillFormat(session);
@@ -204,11 +207,11 @@ function Owner({session}:{session:Session}){
   const storeName=(id?:string)=>feed.stores.find(store=>store.id===id)?.name??b.storeName;
   const [debtAlerts,setDebtAlerts]=useState<{id:string;createdAt:Timestamp}[]>([]);
   useEffect(()=>{
-    if(!b.advanced||b.alertOverdue===false){setDebtAlerts([]);return;}
+    if(!b.advanced||!sellsOnCredit(b)||b.alertOverdue===false){setDebtAlerts([]);return;}
     return onSnapshot(query(collection(db,'businesses',bid,'receivableAlerts'),where('open','==',true)),snapshot=>{
       setDebtAlerts(snapshot.docs.filter(d=>!d.metadata.hasPendingWrites).map(d=>({id:d.id,createdAt:d.data().createdAt as Timestamp})));
     },()=>setDebtAlerts([]));
-  },[bid,b.advanced,b.alertOverdue]);
+  },[bid,b.advanced,b.credit,b.alertOverdue]);
   const morning=Number(new Intl.DateTimeFormat('en',{timeZone:b.timezone,hour:'2-digit',hourCycle:'h23'}).format(now))>=9;
   const events=[
     ...feed.sales.flatMap(s=>[
@@ -244,6 +247,8 @@ function Owner({session}:{session:Session}){
       setSuppliers(new Map(snapshot.docs.map(d=>[d.id,d.data().supplier])));
     });
   },[bid,route]);
+  const printing=<><BillFormatSelect size={billSize} onChange={setBillSize}/><AutoPrintOption enabled={autoPrint} onChange={setAutoPrint}/>
+    <p className="quiet">{tr("Saved for your account on this device.")}</p></>;
   const stockReferences=useMemo(()=>new Set(feed.products.map(p=>productReference(p).toLowerCase())),[feed.products]);
   const stockBarcodes=useMemo(()=>new Set(feed.products.flatMap(p=>p.barcode?[p.barcode.toLowerCase()]:[])),[feed.products]);
   const stockNames=useMemo(()=>new Set(feed.products.map(p=>p.name.toLowerCase())),[feed.products]);
@@ -254,17 +259,24 @@ function Owner({session}:{session:Session}){
   }
   const listing=(list:Product[],stocks=byId(feed.stocks))=>list.length?<div className="lines stock-picker">{[...list].sort((a,b)=>nameOrder.compare(a.name,b.name)).map(p=>{
     const s=stocks.get(p.id);
-    const issue=!p.name||!p.price?'incomplete':suppliers&&!suppliers.get(p.id)?.trim()?'unsourced':'';
-    return <button key={p.id} className={'list-button stock-row '+issue} onClick={()=>{if(showDashboard)setStoreId(dashboardStoreId??'main');go('stock/'+p.id);}}><ItemImage className="stock-thumb" src={p.image} alt={p.name}/>
-      <span className="stock-ref-col"><small>{tr('Reference')}</small><strong>{productReference(p)||'—'}</strong></span><span className="stock-main"><strong>{p.name||tr('Missing name')}</strong>{issue&&<small className="stock-issue">{tr(issue==='incomplete'?'Needs name or price · unavailable in Sales':'Missing supplier')}</small>}<br/><small>{[p.category,p.barcode].filter(Boolean).join(' · ')}</small></span>
-      <span className={'end '+(s&&s.quantity<=s.threshold?'warn':'')}><strong>{s?s.quantity+' '+tr('On hand').toLowerCase():'—'}</strong><br/><small>{tr(!p.name||!p.price?'Incomplete':!p.active?'Archived':!s?'No stock record':s.quantity===0?'Out':s.quantity<=s.threshold?'Low stock':'In stock')}</small></span></button>;
+    // Red blocks the sale. Yellow still sells and only needs attention.
+    const crucial=[!p.name&&tr('Missing name'),!p.price&&tr('Missing price')].filter(Boolean) as string[];
+    const minor=[suppliers&&!suppliers.get(p.id)?.trim()&&tr('Missing supplier'),!s?tr('No stock record'):s.quantity===0?tr('Out of stock'):s.quantity<=s.threshold&&tr('Low stock')].filter(Boolean) as string[];
+    const notes=[...crucial,...minor];
+    const light=notes.length>0&&<span className={'led '+(crucial.length?'led-red':'led-yellow')} data-tip={notes.join(' · ')+'. '+tr(crucial.length?'Hidden from Sales until fixed.':'Still shown in Sales.')}>{notes[0]}{notes.length>1&&' +'+(notes.length-1)}</span>;
+    return <button key={p.id} className="list-button stock-row" onClick={()=>{if(showDashboard)setStoreId(dashboardStoreId??'main');go('stock/'+p.id);}}><ItemImage className="stock-thumb" src={p.image} alt={p.name}/>
+      <span className="stock-ref-col"><small>{tr('Reference')}</small><strong>{productReference(p)||'—'}</strong></span><span className="stock-main"><strong>{p.name||tr('Missing name')}</strong><br/><small>{[p.category,p.barcode].filter(Boolean).join(' · ')}</small></span>
+      <span className="end">{light}<span><strong>{s?s.quantity:'—'}</strong> <small>{tr('On hand').toLowerCase()}</small>{!p.active&&<small> · {tr('Archived')}</small>}</span></span></button>;
   })}</div>:<p className="empty">{tr("No products to show.")}</p>;
   const sales=(list:Sale[])=>list.length?<div className="lines">{list.map(s=><button key={s.id} className="list-button" onClick={()=>{setReceiptBack(route);go('sale/'+s.id);}}><span><strong>{s.name}</strong><br/><small>{refLabel(s.id)} · {tr(received(s)>=s.total?"Paid":received(s)>0?"Partially paid":"Unpaid")}</small></span><strong>{money(s.total,b)}</strong></button>)}</div>:<p className="empty">{tr("No sales to show.")}</p>;
-  const activeSection=manufacturingRoute?'manufacturing':['staff','suppliers'].includes(screen)?'workers':typeFor(route);
-  const links=navigation.map(([key,label])=><button key={key} aria-current={(activeSection===key||(key==='stock'&&screen==='edit')||(key==='more'&&screen==='accounting')||(key==='stores'&&screen==='staff'))?'page':undefined} onClick={()=>go(key==='manufacturing'?'stock/manufacturing':key)}><Icon name={key==='quotes'?'quote':key}/>{tr(label)}</button>);
-  return <div className={'phone owner-workspace'+('OrdoPhone' in window?' native-phone':'')}><header className="row between"><div className="row"><MobileMenu>{links}</MobileMenu><div><Logo/><div className="quiet">{b.name} · {b.storeName}</div></div></div><div className="row">
-    <Connectivity online={online} loading={loading}/><button className="icon-only" aria-label={'Inbox, '+events.filter(e=>!seen.has(e.id)).length+' unread'} onClick={()=>go('inbox')}><Icon name="inbox"/>{events.filter(e=>!seen.has(e.id)).length||''}</button>
+  const [narrow,setNarrow]=useState(()=>{try{return localStorage.getItem('ordo:nav-closed')==='true';}catch{return false;}});
+  const toggleNav=()=>{setNarrow(!narrow);try{localStorage.setItem('ordo:nav-closed',String(!narrow));}catch{/* Private sessions forget it. */}};
+  const activeSection=manufacturingRoute?'manufacturing':screen==='staff'?'workers':typeFor(route);
+  const links=navigation.map(([key,label])=><button key={key} aria-current={(activeSection===key||(key==='stock'&&screen==='edit')||(key==='more'&&screen==='accounting'))?'page':undefined} title={tr(label)} onClick={()=>go(key==='manufacturing'?'stock/manufacturing':key)}><Icon name={key==='quotes'?'quote':key}/><span className="nav-label">{tr(label)}</span></button>);
+  return <div className={'phone owner-workspace'+(narrow?' nav-closed':'')+('OrdoPhone' in window?' native-phone':'')}><header className="row between"><div className="row"><MobileMenu>{links}</MobileMenu><button type="button" className="nav-toggle" aria-pressed={narrow} title={tr(narrow?"Open the menu":"Close the menu")} aria-label={tr(narrow?"Open the menu":"Close the menu")} onClick={toggleNav}><Icon name={narrow?'expand':'collapse'}/></button><div><Logo/><div className="quiet">{b.name} · {b.storeName}</div></div></div><div className="row">
+    {!isOwner&&<TimeClock session={session} online={online}/>}<Connectivity online={online} loading={loading}/><button className="icon-only" aria-label={'Inbox, '+events.filter(e=>!seen.has(e.id)).length+' unread'} onClick={()=>go('inbox')}><Icon name="inbox"/>{events.filter(e=>!seen.has(e.id)).length||''}</button>
   </div></header><main>
+    <UpdateBanner/>
     {error&&<p role="alert" className="error">{error}</p>}
     {!online&&!loading&&<p className="quiet" role="status">{tr("Showing last available data. Changes require a connection.")}</p>}
     {id&&!manufacturingRoute&&<button className="flat row" onClick={()=>go(screen==='sale'?receiptBack:screen==='edit'?'stock/'+id:screen==='staff'?'workers':screen)}><Icon name="back"/> {tr("Back")}</button>}
@@ -285,10 +297,10 @@ function Owner({session}:{session:Session}){
       known={entry=>stockReferences.has(entry.reference.toLowerCase())} names={stockNames}
       help="Every row needs its own reference. A reference already in stock is skipped. Missing name or selling price keeps an item out of Sales. Missing supplier shows a warning. Blank costs, TVA, counts and thresholds default to zero."/>}
     {route==='stock'&&<div className="stack">
-      <div className="form-fields"><label>{tr("Search by name or barcode")}<input ref={searchBox} type="search" value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.select();}}/></label>
+      <div className="panel module-filters stock-filters"><label>{tr("Search by name or barcode")}<input ref={searchBox} type="search" value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.select();}}/></label>
       <label>{tr("Availability")}<select value={inventoryState} onChange={e=>setInventoryState(e.target.value)}>
         <option value="active">{tr("Active items")}</option><option value="archived">{tr("Archived items")}</option><option value="low">{tr("Low or out of stock")}</option><option value="all">{tr("All items")}</option>
-      </select></label></div><Scanner onFound={value=>{setSearch(value);return true;}}/>
+      </select></label><Scanner onFound={value=>{setSearch(value);return true;}}/></div>
       {stockLocationReady?listing(feed.products.filter(p=>{
         const stock=inventoryStock.get(p.id);
         const visible=inventoryState==='all'||(inventoryState==='archived'? !p.active&&!!p.name&&!!p.price : p.active||!p.name||!p.price);
@@ -339,14 +351,12 @@ function Owner({session}:{session:Session}){
     {route==='inbox'&&<div className="stack"><h1>{tr("Inbox")}</h1><div className="filters">{['All','Stock','Sales','Payments'].map(t=><button key={t} className={t===tab?'selected':''} aria-pressed={t===tab} onClick={()=>setTab(t)}>{tr(t)}</button>)}</div>
       <div className="lines">{events.filter(e=>tab==='All'||tab===e.kind).map(e=><button key={e.id} className="list-button" onClick={()=>openEvent(e)}><span><strong>{tr(e.title)}</strong><br/><small>{e.sub}</small></span><span className="end event-time">{time(e.when,b)}{!seen.has(e.id)&&<><br/><span className="ok">{tr("Unread")}</span></>}</span></button>)}</div>
       {!events.some(e=>tab==='All'||tab===e.kind)&&<p className="empty">{tr("No activity in this view.")}</p>}</div>}
-    {route==='more'&&<div className="module-page settings-page"><div className="module-heading"><h1>{tr("Settings")}</h1></div>
-      <section className="panel module-card"><label>{tr("Language")}<select value={language()} onChange={e=>setLanguage(e.target.value==='fr'?'fr':'en')}>
+    {route==='more'&&<div className="settings-page"><div className="module-heading"><h1>{tr("Settings")}</h1></div>
+      <div className="settings-grid"><section className="panel module-card">{isOwner&&<SalesViewCards session={session} online={online}/>}<label>{tr("Language")}<select value={language()} onChange={e=>setLanguage(e.target.value==='fr'?'fr':'en')}>
         <option value="en">English</option><option value="fr">Français</option>
       </select></label></section>
-      <section className="panel module-card"><h2>{tr("Receipt printing")}</h2>
-        <BillFormatSelect size={billSize} onChange={setBillSize}/><AutoPrintOption enabled={autoPrint} onChange={setAutoPrint}/>
-        <p className="quiet">{tr("Saved for your account on this device.")}</p></section>
-      {isOwner&&<BusinessSettings session={session} online={online} notifications={<>
+      {!isOwner&&<section className="panel module-card"><h2>{tr("Receipt printing")}</h2>{printing}</section>}
+      {isOwner&&<BusinessSettings session={session} online={online} printing={printing} notifications={<>
         <button type="button" role="switch" aria-label={tr("Sales in inbox")} aria-checked={!mute} onClick={()=>setMute(!mute)}>{mute?tr("Show sales in inbox"):tr("Mute sales in inbox")}</button>
         <StockAlertSettings session={session}/><AndroidAlerts session={session}/>
       </>}/>}<section className="panel module-card"><h2>{tr("Business")}</h2><dl className="detail"><dt>{tr("Store")}</dt><dd>{b.storeName}</dd><dt>{tr("Currency")}</dt><dd>{b.currency}</dd><dt>{tr("Timezone")}</dt><dd>{b.timezone}</dd><dt>{tr("Role")}</dt><dd>{tr(isOwner?"Owner":"Manager")}</dd><dt>{tr("Account")}</dt><dd>{user.email}</dd></dl></section>
@@ -357,9 +367,9 @@ function Owner({session}:{session:Session}){
         <p className="quiet">{tr("Customize the printed barcode label layout, size, theme and elements. The default label is 40 mm × 30 mm and applies to every item.")}</p>
         <div className="module-actions"><button type="button" className="primary" onClick={()=>go('barcode-studio')}>{tr("Open barcode studio")}</button></div></section>}
       {isOwner&&b.advanced&&<InvoiceSettings session={session} online={online}/>}
-      <div className="module-actions">{isOwner&&<button onClick={()=>go('accounting')}>{tr("Sales accounting")}</button>}<button onClick={()=>{
+      <section className="panel module-card"><h2>{tr("Account")}</h2><div className="module-actions">{isOwner&&<button onClick={()=>go('accounting')}>{tr("Sales accounting")}</button>}<button onClick={()=>{
         go('home');void Promise.allSettled([removeBackgroundAlerts(session),removeAndroidAlerts(session)]).finally(()=>signOut(auth));
-      }}>{tr("Sign out")}</button></div>{isOwner&&<DangerZone session={session} stores={locations} online={online}/>}</div>}
+      }}>{tr("Sign out")}</button></div></section>{isOwner&&<DangerZone session={session} stores={locations} online={online}/>}</div></div>}
     {id&&!item&&!receipt&&!selectedStore&&!['staff','customers','finances'].includes(screen)&&route!=='stock/new'&&!manufacturingRoute&&<p className="empty">{loading?'Loading details…':'This record is outside the current activity window or unavailable.'}</p>}
   </main><nav aria-label={tr("Workspace")} className="desktop-nav">{links}</nav></div>;
 }

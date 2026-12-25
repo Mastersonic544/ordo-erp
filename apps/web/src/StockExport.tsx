@@ -5,7 +5,7 @@ import {productReference,storeDoc,type Product,type Stock} from '../../../packag
 import {stockHeaders} from '../../../packages/contracts/inventory';
 import {tr} from '../../../packages/contracts/language';
 
-function cell(value:string|number){
+export function cell(value:string|number){
   let text=String(value);
   if(/^[\s]*[=+@-]/.test(text))text="'"+text;
   return '"'+text.replaceAll('"','""')+'"';

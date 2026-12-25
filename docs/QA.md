@@ -184,3 +184,14 @@ The limit is one SKU per sale. Secure onboarding, invitations, product and thres
 - Items are deleted whole, in batches, so an interrupted reset can be run again. The backup of the main store lists every item; importing it does not restore images or the quantities of other stores.
 - Batch import refuses, before saving anything, a barcode that belongs to another item, and marks rows that share a name with another item.
 - Checked with the rules tests and in Chrome: 125 items in three stores deleted in about 7 seconds, dashboard figures unchanged, and the backup imported again.
+
+## 2026-12-25 · Screens, sales views and clock-in
+
+- Pages use the full width beside a separate, collapsible sidebar. Stock shows three white cards per row with a red or yellow light and a tooltip. Quotes are cards, four per row. Settings is a grid, with receipt printing inside Business and receipts, and the logo is its own upload button.
+- The owner picks the sales screen for the whole business: Compact, Detailed or Photo. `credit` off hides balances, overdue alerts and the unpaid option, and refuses a payment below the total in the interface. The rules still accept credit sales, so existing debts can be collected.
+- Finances shows a line for time, a donut for payment methods and bars for comparisons. Secondary figures are folded.
+- Workers clock in, take breaks and clock out from the header. Punches live in `members/{uid}/clock`, carry the server's time, and cannot be edited or deleted, by the owner either. A period over 16 hours counts as a missed clock-out.
+- Suppliers have their own tab, and an owner typing a new name on an item adds it to the directory.
+- An open web tab offers to reload when a new version is published.
+- The Windows app is built and installed with `build-windows.cmd`, which reads the Firebase settings of the repository root.
+- Checked with 21 rules tests and in Chrome at 1600 and 390 pixels, in English and French.

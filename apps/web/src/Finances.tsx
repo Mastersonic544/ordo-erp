@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 import {collection,onSnapshot,runTransaction,serverTimestamp,type Timestamp} from 'firebase/firestore';
-import {money,paidAmount,parseMoney,receiptVat,reportProfit,saleLines,storeDoc,type Payment,type Sale} from '../../../packages/contracts/model';
+import {money,paidAmount,parseMoney,receiptVat,reportProfit,saleLines,sellsOnCredit,storeDoc,type Payment,type Sale} from '../../../packages/contracts/model';
 import {db,Icon,refLabel,time,useTask,useWorkerNames,type Session} from '../../../packages/contracts/ui';
 import {language,tr} from '../../../packages/contracts/language';
 import {printPage} from '../../../packages/contracts/pdfDelivery';
@@ -35,7 +35,9 @@ export function Finances({session,stores,online,onReceipt,onCustomer,defaultScop
   const [cashier,setCashier]=useState('');
   const names=useWorkerNames(session);
   const [from,to]=mode==='all'?['',today]:periodRange(mode,day);
-  const [scope,setScope]=useState<Scope>(defaultScope);
+  const credit=sellsOnCredit(business);
+  const [scope,setScope]=useState<Scope>(credit?defaultScope:'sales');
+  const [oldest,setOldest]=useState(false);
   const [add,setAdd]=useState(false);
   const [billId,setBillId]=useState('');
   const [error,setError]=useState('');
@@ -78,13 +80,13 @@ export function Finances({session,stores,online,onReceipt,onCustomer,defaultScop
   const overdue=open.filter(row=>row.age>=10);
   const format=(value:number)=>money(value,business);
   const figures=new Intl.NumberFormat(undefined,{minimumFractionDigits:business.exponent,maximumFractionDigits:business.exponent});
-  const metrics:[Scope,string,number][]=[
+  const metrics=([
     ['sales','Sales billed',posted.reduce((sum,row)=>sum+row.total,0)],
     ['collections','Payments collected',received.reduce((sum,row)=>sum+row.amount,0)],
-    ['receivables','Customer receivables',open.reduce((sum,row)=>sum+row.due,0)],
-    ['overdue','Overdue receivables',overdue.reduce((sum,row)=>sum+row.due,0)],
+    ['receivables','Customers who owe you',open.reduce((sum,row)=>sum+row.due,0)],
+    ['overdue','Late customer payments',overdue.reduce((sum,row)=>sum+row.due,0)],
     ['payables','Supplier payables',suppliers.reduce((sum,row)=>sum+row.owing,0)]
-  ];
+  ] as [Scope,string,number][]).filter(([key])=>credit||!['receivables','overdue'].includes(key));
   const ready=loaded===4;
   const billed=metrics[0][2],collected=metrics[1][2];
   const [profit,setProfit]=useState<{key:string;amount:number|null;missingReceipts:number}>();
@@ -155,12 +157,12 @@ export function Finances({session,stores,online,onReceipt,onCustomer,defaultScop
       aria-pressed={scope===key} onClick={()=>{setScope(key);setBillId('');document.getElementById('finance-ledger')?.scrollIntoView({block:'nearest',behavior:'smooth'});}}>
       <span className="module-icon"><Icon name={{sales:'sales',collections:'finances',receivables:'customers',overdue:'history',payables:'quote'}[key]}/></span>
       <span>{tr(label)}</span><strong aria-label={loaded===4?format(value):undefined}>{loaded===4?figures.format(value/10**business.exponent):'—'} <small>{business.currency}</small></strong></button>)}</section>
-    <section className="module-metrics" aria-label={tr("Key metrics")}>{stats.map(([label,value])=><article className="panel module-metric" key={label}><span>{tr(label)}</span><strong>{ready?value:'—'}</strong></article>)}</section>
-    {known&&known.missingReceipts>0&&<p className="quiet">* {known.missingReceipts} {tr(known.missingReceipts===1?'receipt missing costs':'receipts missing costs')}</p>}
+    <details className="panel more-figures"><summary>{tr("More figures")}</summary><dl>{stats.map(([label,value])=><div key={label}><dt>{tr(label)}</dt><dd>{ready?value:'—'}</dd></div>)}</dl>
+      {known&&known.missingReceipts>0&&<p className="quiet">* {known.missingReceipts} {tr(known.missingReceipts===1?'receipt missing costs':'receipts missing costs')}</p>}</details>
     <RecapCards sections={sections} business={business} ready={ready}/>
-    <section id="finance-ledger" className="panel module-card">
+    <div className={credit?"module-columns even-cards":""}><section id="finance-ledger" className="panel module-card">
       <div className="module-card-heading"><Icon name="history"/><h2>{tr(metrics.find(row=>row[0]===scope)?.[1]??'')}</h2></div>
-      <div className="lines">
+      <div className="lines scroll-list">
       {scope==='sales'&&posted.map(sale=><button key={sale.id} className="list-button" onClick={()=>onReceipt(sale.id)}><span>{sale.customer||sale.name} · {time(sale.createdAt,business)}</span><strong>{format(sale.total)}</strong></button>)}
       {scope==='collections'&&received.map(row=><button key={row.id} className="list-button" onClick={()=>onReceipt(row.saleId??row.id)}><span>{refLabel(row.id)} · {time(row.createdAt,business)}</span><strong>{format(row.amount)}</strong></button>)}
       {(scope==='receivables'||scope==='overdue')&&(scope==='overdue'?overdue:open).sort((a,b)=>b.age-a.age).map(({sale,due,age})=>
@@ -190,15 +192,11 @@ export function Finances({session,stores,online,onReceipt,onCustomer,defaultScop
         }}><label>{tr("Amount paid")}<input name="amount" inputMode="decimal" required/></label><button disabled={!online||task.busy}>{tr("Record supplier payment")}</button></form>}
       </div>}
     </section>
-    <div className="module-columns">{[{
-      title:'Largest customer balances',entries:[...ranks].sort((a,b)=>b.due-a.due)
-    },{
-      title:'Oldest open customer balances',entries:[...ranks].sort((a,b)=>b.age-a.age)
-    }].map(({title,entries})=><section className="panel module-card" key={title}><div className="module-card-heading"><Icon name="customers"/><h2>{tr(title)}</h2></div><div className="lines">
-      {entries.map(row=><button className="list-button" key={row.id??row.sale} onClick={()=>row.id?onCustomer(row.id):onReceipt(row.sale)}>
+    {credit&&<section className="panel module-card"><div className="module-heading"><div className="module-card-heading"><Icon name="customers"/><h2>{tr('Balances by customer')}</h2></div>
+      <div className="dashboard-quick-dates"><button type="button" aria-pressed={!oldest} onClick={()=>setOldest(false)}>{tr('Largest')}</button><button type="button" aria-pressed={oldest} onClick={()=>setOldest(true)}>{tr('Oldest')}</button></div></div>
+      <div className="lines scroll-list">{ranks.sort((a,b)=>oldest?b.age-a.age:b.due-a.due).map(row=><button className="list-button" key={row.id??row.sale} onClick={()=>row.id?onCustomer(row.id):onReceipt(row.sale)}>
         <span>{row.name}<br/><small>{row.age} {tr("days")}</small></span><strong>{format(row.due)}</strong></button>)}
-      {!entries.length&&<p className="empty">{tr("No outstanding balances.")}</p>}
-      </div>
-    </section>)}</div>
+      {!ranks.length&&<p className="empty">{tr("No outstanding balances.")}</p>}</div>
+    </section>}</div>
   </div>;
 }

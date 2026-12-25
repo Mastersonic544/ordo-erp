@@ -89,7 +89,7 @@ export function Quotes({session,initial,onReceipt,online,onNew}:{session:Session
   }
 
   return <section className="workspace stack">
-    <div className="row between"><h1>{tr("Devis")}</h1>{onNew&&<button className="primary" onClick={onNew}>{tr("Create quote")}</button>}</div>
+    <div className="row between"><h1>{tr("Quotes")}</h1>{onNew&&<button className="primary" onClick={onNew}>{tr("Create quote")}</button>}</div>
     {(error||task.message)&&<p className="error" role="alert">{tr(error||task.message)}</p>}
     {quote?<div className="panel stack">
       <button className="flat" onClick={()=>setSelected('')}>{tr("All quotes")}</button>
@@ -131,9 +131,10 @@ export function Quotes({session,initial,onReceipt,online,onNew}:{session:Session
         <button type="button" disabled={task.busy} onClick={share}>{tr("Share quote")}</button>
         <a href={'mailto:?subject='+encodeURIComponent(tr("Quote")+' '+refLabel(quote.id))+'&body='+encodeURIComponent(summary)}>{tr("Send by email")}</a>
       </div>
-    </div>:<div className="lines">{quotes.length?quotes.map(item=><button className="list-button" key={item.id} onClick={()=>setSelected(item.id)}>
-      <span><strong>{item.customer}</strong><br/><small>{refLabel(item.id)} · {time(item.createdAt,business)}</small></span>
-      <strong>{format(item.total)}</strong>
+    </div>:<div className="card-grid quote-grid">{quotes.length?quotes.map(item=><button className="panel quote-card" key={item.id} onClick={()=>setSelected(item.id)}>
+      <span className="row between"><small>{refLabel(item.id)}</small><small>{time(item.createdAt,business)}</small></span>
+      <strong>{item.customer}</strong><small className="quote-items">{item.lines.map(line=>line.quantity+' × '+line.name).join(', ')}</small>
+      <strong className="quote-total">{format(item.total)}</strong>
     </button>):<p className="empty">{tr("No quotes yet.")}</p>}</div>}
   </section>;
 }

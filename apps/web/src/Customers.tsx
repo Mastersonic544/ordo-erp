@@ -1,13 +1,13 @@
 import {useEffect,useState} from 'react';
 import {collection,onSnapshot,query,where} from 'firebase/firestore';
 import {tr} from '../../../packages/contracts/language';
-import {paidAmount,money,type Payment,type Sale} from '../../../packages/contracts/model';
+import {paidAmount,money,sellsOnCredit,type Payment,type Sale} from '../../../packages/contracts/model';
 import {readCustomerDetails,saveCustomer,watchCustomers,type Customer,type CustomerDetails} from '../../../packages/contracts/customers';
 import {db,Icon,ownRecords,refLabel,time,useTask,type Session} from '../../../packages/contracts/ui';
 import {MonthlyDocuments} from './MonthlyDocuments';
 
 export function Customers({session,stores,online,onReceipt,initialCustomer=''}:{session:Session;stores:{id:string;name:string}[];online:boolean;onReceipt:(id:string,customer:string)=>void;initialCustomer?:string}){
-  const {bid,business}=session;
+  const {bid,business}=session,credit=sellsOnCredit(business);
   const owner=session.member.role==='owner',home=session.member.store??'main';
   const [store,setStore]=useState(!owner?home:initialCustomer?'all':'main');
   const [directory,setDirectory]=useState<Customer[]>([]);
@@ -67,7 +67,7 @@ export function Customers({session,stores,online,onReceipt,initialCustomer=''}:{
     <div className="module-card-heading"><Icon name="history"/><h2>{tr("Buying frequency and sales")}</h2></div>
     {activityDay&&<button className="flat module-inline" onClick={()=>setActivityDay('')}>{tr("Clear day filter")}</button>}
     {!chart.size&&<p className="empty">{tr("No records in this period.")}</p>}
-    <div className="module-bars">{[...chart].sort(([a],[b])=>b.localeCompare(a)).slice(0,12).map(([date,row])=>
+    <div className="module-bars scroll-list">{[...chart].sort(([a],[b])=>b.localeCompare(a)).slice(0,12).map(([date,row])=>
       <button className="list-button customer-chart-row" key={date} aria-pressed={activityDay===date} onClick={()=>setActivityDay(activityDay===date?'':date)}>
         <span className="row between"><span><strong>{date}</strong><br/><small>{row.count} {tr("Receipts")}</small></span><strong>{amount(row.sales)}</strong></span>
         <progress aria-label={tr("Sales total")} max={maxSales} value={row.sales}/>
@@ -118,7 +118,7 @@ export function Customers({session,stores,online,onReceipt,initialCustomer=''}:{
       </section>
       {details&&ready&&<MonthlyDocuments key={profile.id+store} session={session} customer={profile} details={details} store={store}
         sales={customerSales.map(row=>row.sale)} payments={payments??[]} online={online}/>}
-      <div className="module-columns">{historyChart}<section className="panel module-card">
+      <div className={credit||profile?"module-columns even-cards":""}>{historyChart}<section className="panel module-card">
         <div className="module-card-heading"><Icon name="quote"/><h2>{tr("Customer receipts")}</h2></div>
         <div className="lines">{transactions.filter(row=>row.sale.customerId===profile.id).sort((a,b)=>b.sale.createdAt.toMillis()-a.sale.createdAt.toMillis()).map(({sale,paid})=>
           <button className="list-button" key={sale.id} onClick={()=>onReceipt(sale.id,profile.id)}><span>{refLabel(sale.id)} · {time(sale.createdAt,business)}</span>
@@ -131,23 +131,23 @@ export function Customers({session,stores,online,onReceipt,initialCustomer=''}:{
     {!selected&&<>
       <section className="module-metrics" aria-label={tr("Key metrics")}>
         {makeMetric('Customers',String(rows.length),'customers')}{makeMetric('Customer sales',ready?amount(billed):'—','sales')}
-        {makeMetric('Amount paid',ready?amount(collected):'—','finances')}{makeMetric('Balance due',ready?amount(billed-collected):'—','quote')}
+        {makeMetric('Amount paid',ready?amount(collected):'—','finances')}{credit&&makeMetric('Balance due',ready?amount(billed-collected):'—','quote')}
       </section>
-      <div className="module-columns">{historyChart}<section className="panel module-card">
+      <div className={credit||profile?"module-columns even-cards":""}>{historyChart}{credit&&<section className="panel module-card">
         <div className="module-card-heading"><Icon name="finances"/><h2>{tr("Outstanding balances")}</h2></div>
       {ready&&billed>0&&<>
         <div className="customer-payment-split" aria-hidden="true"><span style={{width:(100*collected/billed)+'%'}}/></div>
         <div className="row between wrap"><span>{tr("Amount paid")} · {amount(collected)}</span><span>{tr("Balance due")} · {amount(billed-collected)}</span></div>
       </>}
-        {ready&&outstanding.length>0?<ul className="dashboard-bars">{outstanding.map(row=><li key={row.id}>
+        {ready&&outstanding.length>0?<ul className="dashboard-bars scroll-list">{outstanding.map(row=><li key={row.id}>
           <button type="button" className="list-button" onClick={()=>setSelected(row.id)}><span>{row.name}</span><strong>{amount(balances.get(row.id)??0)}</strong></button>
           <div className="dashboard-bar" aria-hidden="true"><span style={{width:(100*(balances.get(row.id)??0)/top)+'%'}}/></div>
         </li>)}</ul>:<p className="quiet">{tr(ready?"No outstanding balances.":"Waiting for sales data…")}</p>}
-      </section></div>
+      </section>}</div>
       <section className="panel module-card"><div className="module-card-heading"><Icon name="customers"/><h2>{tr("Customer directory")}</h2></div>
       <label>{tr("Search customers")}<input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></label>
       <div className="lines">{rows.filter(row=>row.name.toLowerCase().includes(search.trim().toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name)).map(row=>
-        <button className="list-button" key={row.id} onClick={()=>{setSelected(row.id);setActivityDay('');window.scrollTo(0,0);}}><strong>{row.name}</strong>{ready&&<span>{amount(balances.get(row.id)??0)}</span>}</button>)}</div></section>
+        <button className="list-button" key={row.id} onClick={()=>{setSelected(row.id);setActivityDay('');window.scrollTo(0,0);}}><strong>{row.name}</strong>{ready&&credit&&<span>{amount(balances.get(row.id)??0)}</span>}</button>)}</div></section>
     </>}
   </div>;
 }

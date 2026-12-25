@@ -25,6 +25,8 @@ const paths:Record<string,string> = {
   scrap:'M5 7h14 M9 7V4h6v3 M7 7l1 13h8l1-13 M10 11v5 M14 11v5',
   plus:'M12 5v14 M5 12h14',
   customers:'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 3a4 4 0 1 0 0 8 4 4 0 1 0 0-8',
+  suppliers:'M13 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M7.5 4a3.5 3.5 0 1 0 0 7 3.5 3.5 0 1 0 0-7 M14 7l4-2 4 2v5l-4 2-4-2z M14 7l4 2 4-2 M18 9v5',
+  collapse:'M4 4h16v16H4z M9 4v16 M16 9l-3 3 3 3',expand:'M4 4h16v16H4z M9 4v16 M13 9l3 3-3 3',
   quote:'M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6',
   stores:'M3 10h18 M5 10v10h14V10 M3 10l2-6h14l2 6 M10 20v-6h4v6',
   home:'M3 10l9-7 9 7v10H3z M9 20v-6h6v6', stock:'M3 7l9-4 9 4v10l-9 4-9-4z M3 7l9 4 9-4 M12 11v10',
@@ -128,7 +130,7 @@ export function SignIn({kind,onTenant,initialBusiness=rememberedBusiness()}:{kin
   });};
   return <main className="auth"><form onSubmit={submit}>
     <Logo/><div><h1>{tr("Sign in")}</h1><p className="subtitle">{kind}</p></div>
-    <label>{tr("Business ID")}<input autoComplete="organization" value={bid} onChange={e=>setBid(e.target.value)} required pattern="[a-zA-Z0-9_-]{1,80}"/></label>
+    <label>{tr("Business ID")}<input autoComplete="organization" value={bid} onChange={e=>setBid(e.target.value)} required pattern="[a-zA-Z0-9_\-]{1,80}"/></label>
     <label>{tr("Email")}<input type="email" autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} required/></label>
     <label>{tr("Password")}<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/></label>
     {task.message&&<p role="alert" className="error">{tr(task.message)}</p>}{notice&&<p role="status">{notice}</p>}
@@ -167,7 +169,7 @@ export function SessionWait({error,businessId='',onTenant}:{error:string;busines
   return <main className="auth"><section className="stack"><Logo/>
     <p role="status" className={error?'error':''}>{tr(error||'Loading workspace…')}</p>
     {error&&onTenant&&<form onSubmit={event=>{event.preventDefault();if(selected!==businessId)onTenant(selected);}}>
-      <label>{tr("Business ID")}<input value={bid} onChange={event=>setBid(event.target.value)} required pattern="[a-zA-Z0-9_-]{1,80}"/></label>
+      <label>{tr("Business ID")}<input value={bid} onChange={event=>setBid(event.target.value)} required pattern="[a-zA-Z0-9_\-]{1,80}"/></label>
       <button className="primary" disabled={selected===businessId}>{tr("Open workspace")}</button>
     </form>}
     <button onClick={()=>void signOut(auth)}>{tr("Sign out")}</button>

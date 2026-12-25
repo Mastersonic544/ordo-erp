@@ -43,14 +43,13 @@ export function Suppliers({session,online}:{session:Session;online:boolean}){
     setSelected(ref.id);
   };
   return <div className="module-page">
-    <a className="module-inline supplier-shortcut" href="#/workers"><Icon name="back"/> {tr("Workers")}</a>
     <div className="module-heading"><h1>{tr("Suppliers")}</h1><div className="module-actions">
       <button className="primary" disabled={!online} onClick={()=>{task.clear();setSelected('new');}}><Icon name="plus"/> {tr("Add supplier")}</button>
     </div></div>
     {(error||task.message)&&<p className="error" role="alert">{tr(task.message||'Supplier records could not be loaded.')}</p>}
     <div className="module-columns">
       <section className="panel module-card">
-        <div className="module-card-heading"><Icon name="stock"/><h2>{tr("Supplier directory")}</h2></div>
+        <div className="module-card-heading"><Icon name="suppliers"/><h2>{tr("Supplier directory")}</h2></div>
         <label>{tr("Search suppliers")}<input type="search" value={search} onChange={event=>setSearch(event.target.value)}/></label>
         <div className="lines">{rows?.filter(row=>row.name.toLowerCase().includes(search.trim().toLowerCase())).map(row=>
           <button className="list-button" key={row.id} aria-pressed={selected===row.id} onClick={()=>{task.clear();setSelected(row.id);}}>

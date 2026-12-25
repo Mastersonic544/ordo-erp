@@ -8,7 +8,12 @@ import {
   query, where, limit, orderBy, Timestamp, type Firestore,
 } from 'firebase/firestore';
 
-export type Business = {name:string; storeName:string; currency:string; exponent:number; timezone:string; receiptLogo?:string; receiptWidth?:'a4'|'58'|'80'; advanced?:boolean; manufacturing?:boolean; alertStock?:boolean; alertActivity?:boolean; alertOverdue?:boolean; alertDigest?:boolean};
+export type Business = {name:string; storeName:string; currency:string; exponent:number; timezone:string; receiptLogo?:string; receiptWidth?:'a4'|'58'|'80'; advanced?:boolean; manufacturing?:boolean; alertStock?:boolean; alertActivity?:boolean; alertOverdue?:boolean; alertDigest?:boolean; credit?:boolean; salesView?:SalesView};
+// How items look on the sales screen, chosen in Settings.
+export const salesViews=['compact','detailed','photo'] as const;
+export type SalesView=(typeof salesViews)[number];
+// Shops sell on credit unless the owner turned it off.
+export const sellsOnCredit=(business:Business)=>business.credit!==false;
 const registerTasks=['sales','customers','quotes'] as const;
 export const workerTasks=[...registerTasks,'manufacturing','delivery'] as const;
 export type WorkerTask=(typeof workerTasks)[number];
