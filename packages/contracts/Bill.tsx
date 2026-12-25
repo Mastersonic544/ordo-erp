@@ -45,6 +45,19 @@ export function useBillFormat(session:Session){
   return [size,setSize] as const;
 }
 
+export function useAutoPrint(session:Session){
+  const key='ordo:receipt-print:'+session.bid+':'+session.user.uid;
+  const [enabled,setEnabled]=useState(()=>{try{return localStorage.getItem(key)==='true';}catch{return false;}});
+  return [enabled,(next:boolean)=>{
+    setEnabled(next);
+    try{localStorage.setItem(key,String(next));}catch{/* Ignore private-mode storage errors. */}
+  }] as const;
+}
+
+export function AutoPrintOption({enabled,onChange}:{enabled:boolean;onChange:(enabled:boolean)=>void}){
+  return <label className="row receipt-print-option"><input type="checkbox" checked={enabled} onChange={event=>onChange(event.target.checked)}/>{tr("Print receipt after sale")}</label>;
+}
+
 export function BillFormatSelect({size,onChange,label}:{size:BillSize;onChange:(size:BillSize)=>void;label?:string}){
   return <label className="bill-format-select">{label??tr('Bill format')}
     <select aria-label={tr('Bill format')} value={size} onChange={event=>onChange(event.target.value as BillSize)}>

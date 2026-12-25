@@ -1,8 +1,10 @@
 import {useEffect,useState} from 'react';
 import {collection,onSnapshot,runTransaction,serverTimestamp,type Timestamp} from 'firebase/firestore';
-import {money,paidAmount,parseMoney,storeDoc,type Payment,type Sale} from '../../../packages/contracts/model';
-import {db,Icon,refLabel,time,useTask,type Session} from '../../../packages/contracts/ui';
-import {tr} from '../../../packages/contracts/language';
+import {money,paidAmount,parseMoney,receiptVat,reportProfit,saleLines,storeDoc,type Payment,type Sale} from '../../../packages/contracts/model';
+import {db,Icon,refLabel,time,useTask,useWorkerNames,type Session} from '../../../packages/contracts/ui';
+import {language,tr} from '../../../packages/contracts/language';
+import {printPage} from '../../../packages/contracts/pdfDelivery';
+import {collectedBy,PrintedRecap,RecapCards,recapSections,type RecapFigure} from './FinanceRecap';
 
 type Bill={id:string;supplier:string;reference:string;store:string;total:number;paid:number;payment:string;due:string;createdAt:Timestamp};
 type Outgoing={id:string;bill:string;amount:number;createdAt:Timestamp};
@@ -18,7 +20,12 @@ export function Finances({session,stores,online,onReceipt,onCustomer,defaultScop
   const [bills,setBills]=useState<Bill[]>([]);
   const [outgoing,setOutgoing]=useState<Outgoing[]>([]);
   const [store,setStore]=useState('');
-  const [month,setMonth]=useState(()=>dateKey(new Date(),business.timezone).slice(0,7));
+  const today=dateKey(new Date(),business.timezone);
+  const [mode,setMode]=useState<'day'|'month'|'all'>('month');
+  const [day,setDay]=useState(today);
+  const [cashier,setCashier]=useState('');
+  const names=useWorkerNames(session);
+  const period=mode==='all'?'':mode==='month'?day.slice(0,7):day;
   const [scope,setScope]=useState<Scope>(defaultScope);
   const [add,setAdd]=useState(false);
   const [billId,setBillId]=useState('');
@@ -39,18 +46,18 @@ export function Finances({session,stores,online,onReceipt,onCustomer,defaultScop
     const stops=[watch('sales',setSales),watch('payments',setPayments),watch('supplierBills',setBills),watch('supplierPayments',setOutgoing)];
     return ()=>stops.forEach(stop=>stop());
   },[bid]);
-  const today=dateKey(new Date(),business.timezone);
-  const monthEnd=month?new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),0)).toISOString().slice(0,10):today;
-  const cutoff=monthEnd<today?monthEnd:today;
+  const periodEnd=mode==='month'?new Date(Date.UTC(Number(period.slice(0,4)),Number(period.slice(5)),0)).toISOString().slice(0,10):period||today;
+  const cutoff=periodEnd<today?periodEnd:today;
   const date=(stamp:Timestamp)=>dateKey(stamp.toDate(),business.timezone);
-  const inPeriod=(stamp:Timestamp)=>!month||date(stamp).startsWith(month);
+  const inPeriod=(stamp:Timestamp)=>date(stamp).startsWith(period);
   const inStore=(value?:string)=>!store||(value??'main')===store;
   const bySale=new Map(sales.map(row=>[row.id,row]));
-  const posted=sales.filter(row=>inStore(row.store)&&inPeriod(row.createdAt));
+  const byCashier=(actor:string)=>!cashier||actor===cashier;
+  const posted=sales.filter(row=>inStore(row.store)&&inPeriod(row.createdAt)&&byCashier(row.actor));
   const asOfPayments=payments.filter(row=>date(row.createdAt)<=cutoff);
-  const received=payments.filter(row=>inPeriod(row.createdAt)&&inStore(bySale.get(row.saleId??row.id)?.store));
+  const received=payments.filter(row=>inPeriod(row.createdAt)&&inStore(bySale.get(row.saleId??row.id)?.store)&&byCashier(collectedBy(row)));
   const days=(since:string)=>Math.floor((Date.parse(cutoff)-Date.parse(since))/86400000);
-  const open=sales.filter(row=>inStore(row.store)&&date(row.createdAt)<=cutoff)
+  const open=sales.filter(row=>inStore(row.store)&&date(row.createdAt)<=cutoff&&byCashier(row.actor))
     .map(sale=>({sale,due:sale.total-paidAmount(sale,asOfPayments),age:days(date(sale.createdAt))})).filter(row=>row.due>0);
   const suppliers=bills.filter(row=>inStore(row.store)&&date(row.createdAt)<=cutoff).map(row=>({...row,owing:row.total-outgoing.filter(p=>p.bill===row.id&&date(p.createdAt)<=cutoff).reduce((sum,p)=>sum+p.amount,0)}));
   const ranked=new Map<string,{id?:string;name:string;due:number;age:number;sale:string}>();
@@ -70,12 +77,51 @@ export function Finances({session,stores,online,onReceipt,onCustomer,defaultScop
     ['overdue','Overdue receivables',overdue.reduce((sum,row)=>sum+row.due,0)],
     ['payables','Supplier payables',suppliers.reduce((sum,row)=>sum+row.owing,0)]
   ];
+  const ready=loaded===4;
+  const billed=metrics[0][2],collected=metrics[1][2];
+  const [profit,setProfit]=useState<{key:string;amount:number|null;missingReceipts:number}>();
+  const profitKey=mode==='all'||!ready?'':[period,store,cashier,posted.length,billed].join('|');
+  useEffect(()=>{
+    // Each recorded cost is its own read, so "all dates" skips the profit.
+    if(!profitKey)return;
+    let active=true;
+    void reportProfit(db,bid,posted).then(result=>{if(active)setProfit({key:profitKey,...result});},()=>{if(active)setProfit({key:profitKey,amount:null,missingReceipts:0});});
+    return ()=>{active=false;};
+  },[bid,profitKey]);
+  const known=profit?.key===profitKey?profit:undefined;
+  const lines=posted.flatMap(saleLines);
+  const billStore=new Map(bills.map(row=>[row.id,row.store]));
+  const paidOut=outgoing.filter(row=>inPeriod(row.createdAt)&&inStore(billStore.get(row.bill))).reduce((sum,row)=>sum+row.amount,0);
+  const stats:RecapFigure[]=[
+    ['Receipts',String(posted.length)],
+    ['Average receipt',posted.length?format(Math.round(billed/posted.length)):'—'],
+    ['Items sold',String(lines.reduce((sum,line)=>sum+line.quantity,0))],
+    ['Discounts given',format(lines.reduce((sum,line)=>sum+(line.discount??0),0))],
+    ['TVA on sales',posted.some(sale=>receiptVat(sale))?format(posted.reduce((sum,sale)=>sum+(receiptVat(sale)?.vat??0),0)):'—'],
+    ['Gross profit',typeof known?.amount==='number'?format(known.amount)+(known.missingReceipts?' *':''):'—'],
+    // Supplier payments belong to the business, not to one cashier.
+    ...(cashier?[]:[['Paid to suppliers',format(paidOut)],['Collected minus suppliers',format(collected-paidOut)]] as RecapFigure[]),
+  ];
+  const storeOf=(id='main')=>stores.find(row=>row.id===id)?.name??id;
+  const nameOf=(id:string)=>names[id]??id;
+  const hour=new Intl.DateTimeFormat('en-GB',{timeZone:business.timezone,hour:'2-digit',hourCycle:'h23'});
+  const sections=recapSections({sales:posted,payments:received,bySale,nameOf,storeOf,
+    bucket:sale=>mode==='day'?hour.format(sale.createdAt.toDate())+':00':date(sale.createdAt).slice(0,mode==='month'?10:7),
+    timeline:mode==='day'?'Sales by hour':mode==='month'?'Sales by day':'Sales by month'});
+  const workers=[...new Set([...Object.keys(names),...sales.map(row=>row.actor)])].sort((a,b)=>nameOf(a).localeCompare(nameOf(b)));
+  const periodLabel=mode==='all'?tr('All dates'):new Intl.DateTimeFormat(language(),mode==='month'?{month:'long',year:'numeric',timeZone:'UTC'}:{dateStyle:'full',timeZone:'UTC'}).format(new Date(day+'T00:00:00Z'));
   return <div className="module-page">
-    <div className="module-heading"><h1>{tr("Finances")}</h1><div className="module-actions"><button className="primary" onClick={()=>{setAdd(!add);setBillId('');}}><Icon name="plus"/> {tr("Add supplier bill")}</button></div></div>
+    {ready&&<PrintedRecap title={mode==='day'?'Daily recap':mode==='month'?'Monthly recap':'Full recap'} period={periodLabel} business={business} sections={sections}
+      scope={[store?storeOf(store):tr('All stores'),cashier&&nameOf(cashier)].filter(Boolean).join(' · ')}
+      figures={[...metrics.filter(([key])=>key!=='payables'||!cashier).map(([,label,value]):RecapFigure=>[label,format(value)]),...stats]}/>}
+    <div className="module-heading"><h1>{tr("Finances")}</h1><div className="module-actions"><button disabled={!ready||(mode!=='all'&&!known)} onClick={printPage}>{tr("Print recap")}</button><button className="primary" onClick={()=>{setAdd(!add);setBillId('');}}><Icon name="plus"/> {tr("Add supplier bill")}</button></div></div>
     {(task.message||error)&&<p className="error" role="alert">{tr(task.message||error)}</p>}
     <div className="panel module-filters"><label>{tr("Store")}<select value={store} onChange={e=>setStore(e.target.value)}><option value="">{tr("All stores")}</option>{stores.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}</select></label>
-      <label>{tr("Month")}<input type="month" value={month} max={today.slice(0,7)} onChange={e=>setMonth(e.target.value)}/></label>
-      <button className="flat module-inline" onClick={()=>setMonth('')} aria-pressed={!month}>{tr("All dates")}</button></div>
+      <label>{tr("Cashier")}<select value={cashier} onChange={e=>setCashier(e.target.value)}><option value="">{tr("All cashiers")}</option>{workers.map(id=><option value={id} key={id}>{nameOf(id)}</option>)}</select></label>
+      <div className="module-period">{tr("Period")}<div className="dashboard-quick-dates">{([['day','Daily'],['month','Monthly'],['all','All dates']] as const).map(([key,label])=>
+        <button type="button" key={key} aria-pressed={mode===key} onClick={()=>setMode(key)}>{tr(label)}</button>)}</div></div>
+      {mode!=='all'&&<label>{tr(mode==='day'?"Date":"Month")}<input type={mode==='day'?'date':'month'} value={period} max={mode==='day'?today:today.slice(0,7)}
+        onChange={e=>{if(e.target.value)setDay(mode==='day'?e.target.value:today.startsWith(e.target.value)?today:e.target.value+'-01');}}/></label>}</div>
     {add&&<form className="panel module-card module-form" onSubmit={e=>{
       e.preventDefault();
       const data=new FormData(e.currentTarget),value=(key:string)=>String(data.get(key)??'').trim();
@@ -99,6 +145,9 @@ export function Finances({session,stores,online,onReceipt,onCustomer,defaultScop
       aria-pressed={scope===key} onClick={()=>{setScope(key);setBillId('');document.getElementById('finance-ledger')?.scrollIntoView({block:'nearest',behavior:'smooth'});}}>
       <span className="module-icon"><Icon name={{sales:'sales',collections:'finances',receivables:'customers',overdue:'history',payables:'quote'}[key]}/></span>
       <span>{tr(label)}</span><strong aria-label={loaded===4?format(value):undefined}>{loaded===4?figures.format(value/10**business.exponent):'—'} <small>{business.currency}</small></strong></button>)}</section>
+    <section className="module-metrics" aria-label={tr("Key metrics")}>{stats.map(([label,value])=><article className="panel module-metric" key={label}><span>{tr(label)}</span><strong>{ready?value:'—'}</strong></article>)}</section>
+    {known&&known.missingReceipts>0&&<p className="quiet">* {known.missingReceipts} {tr(known.missingReceipts===1?'receipt missing costs':'receipts missing costs')}</p>}
+    <RecapCards sections={sections} business={business} ready={ready}/>
     <section id="finance-ledger" className="panel module-card">
       <div className="module-card-heading"><Icon name="history"/><h2>{tr(metrics.find(row=>row[0]===scope)?.[1]??'')}</h2></div>
       <div className="lines">
@@ -108,7 +157,7 @@ export function Finances({session,stores,online,onReceipt,onCustomer,defaultScop
         <button key={sale.id} className="list-button" onClick={()=>onReceipt(sale.id)}><span>{sale.customer||sale.name} · {age} {tr("days")}</span><strong>{format(due)}</strong></button>)}
       {scope==='payables'&&suppliers.sort((a,b)=>a.due.localeCompare(b.due)).map(row=><button className="list-button" key={row.id} onClick={()=>setBillId(row.id)}>
         <span><strong>{row.supplier}</strong><br/><small>{row.reference} · {row.due}</small></span><strong>{format(row.owing)}</strong></button>)}
-      {loaded===4&&{sales:posted.length,collections:received.length,receivables:open.length,overdue:overdue.length,payables:suppliers.length}[scope]===0&&<p className="empty">{tr("No records in this period.")}</p>}
+      {ready&&{sales:posted.length,collections:received.length,receivables:open.length,overdue:overdue.length,payables:suppliers.length}[scope]===0&&<p className="empty">{tr("No records in this period.")}</p>}
       </div>
       {bill&&scope==='payables'&&<div className="module-detail stack"><h3>{bill.supplier} · {bill.reference}</h3>
         <p>{tr("Balance due")} {format(bill.total-bill.paid)}</p>

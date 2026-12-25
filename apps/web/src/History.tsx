@@ -4,14 +4,14 @@ import {tr} from '../../../packages/contracts/language';
 import {canDo,money,paymentChannels,saleLines,type Count,type Payment,type Product,type Sale} from '../../../packages/contracts/model';
 import {type Quote} from '../../../packages/contracts/quotes';
 import {type Activity} from '../../../packages/contracts/activity';
-import {db,ownRecords,refLabel,time,type Session} from '../../../packages/contracts/ui';
+import {db,ownRecords,refLabel,time,useWorkerNames,type Session} from '../../../packages/contracts/ui';
 
 const categories=['All','Inventory','Sales','Payments','Devis','Administration'];
 type Group='activity'|'sales'|'stockCounts'|'payments'|'quotes';
 type Entry={key:string;actor:string;store?:string;category:string;title:string;detail:string;createdAt:Timestamp;receipt?:string};
 
 export function History({session,stores,products,openReceipt}:{session:Session;stores:{id:string;name:string}[];products:Product[];openReceipt:(id:string)=>void}){
-  const {bid,business,member,user}=session;
+  const {bid,business,member}=session;
   const owner=member.role==='owner';
   // Rules keep the activity log and worker list to owners.
   const groups:Group[]=owner?['activity','sales','stockCounts','payments','quotes']:
@@ -21,12 +21,9 @@ export function History({session,stores,products,openReceipt}:{session:Session;s
   const [to,setTo]=useState(()=>dateInStore(new Date()));
   const [kind,setKind]=useState('All');
   const [store,setStore]=useState('');
-  const [workers,setWorkers]=useState<Record<string,string>>({});
+  const workers=useWorkerNames(session);
   const [results,setResults]=useState<Partial<Record<Group,unknown[]>>>({});
   const [error,setError]=useState('');
-  useEffect(()=>owner?onSnapshot(collection(db,'businesses',bid,'members'),snapshot=>
-    setWorkers(Object.fromEntries(snapshot.docs.map(row=>[row.id,row.data().name||row.data().email||(row.data().role==='owner'?tr('Owner'):row.id)]))),
-    ()=>setError('History could not be loaded.')):setWorkers({[user.uid]:user.email??user.uid}),[bid,owner]);
   useEffect(()=>{
     setResults({});setError('');
     if(!from||!to||from>to)return;

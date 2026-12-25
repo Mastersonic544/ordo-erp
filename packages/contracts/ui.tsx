@@ -1,5 +1,5 @@
 import { language,tr } from './language';
-import { useEffect,useRef,useState,type FormEvent,type ReactNode } from 'react';
+import { useEffect,useRef,useState,type FormEvent,type ReactNode,type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut,type User } from 'firebase/auth';
 import { doc,collection,onSnapshot,query,limit,where,type Query } from 'firebase/firestore';
@@ -35,6 +35,20 @@ const paths:Record<string,string> = {
 };
 export function Icon({name}:{name:string}) {
   return <svg className="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]}/></svg>;
+}
+// Barcode readers type like a keyboard, so a scan made anywhere on the page goes to the search box.
+export function useScanToSearch(search:RefObject<HTMLInputElement|null>,active=true){
+  useEffect(()=>{
+    if(!active)return;
+    const typed=(event:KeyboardEvent)=>{
+      const input=search.current,target=event.target as HTMLElement;
+      if(!input||event.key.length!==1||event.key===' '||event.ctrlKey||event.altKey||event.metaKey)return;
+      if(target.isContentEditable||target.matches('textarea,input:not([type=checkbox],[type=radio],[type=button])'))return;
+      input.focus();input.select();
+    };
+    window.addEventListener('keydown',typed);
+    return ()=>window.removeEventListener('keydown',typed);
+  },[active]);
 }
 export function MobileMenu({children}:{children:ReactNode}){
   const drawer=useRef<HTMLElement>(null);
@@ -203,6 +217,14 @@ export function useFeed(session:Session,register=false) {
 export const Connectivity=({online,loading}:{online:boolean;loading?:boolean})=>
   <span className={'tag '+(online?'ok':'warn')}><span className="status-dot"/>{tr(online?'Live':loading?'Syncing':'Offline')}</span>;
 export const time=(v:{toDate:()=>Date}|undefined,b:Business)=>v?new Intl.DateTimeFormat(language(),{dateStyle:'short',timeStyle:'short',timeZone:b.timezone}).format(v.toDate()):'';
+// Names for the accounts that made sales or took payments. Rules let only owners list them.
+export function useWorkerNames({bid,member,user}:Session){
+  const [names,setNames]=useState<Record<string,string>>({});
+  useEffect(()=>member.role==='owner'?onSnapshot(collection(db,'businesses',bid,'members'),snapshot=>
+    setNames(Object.fromEntries(snapshot.docs.map(row=>[row.id,row.data().name||row.data().email||(row.data().role==='owner'?tr('Owner'):row.id)]))),()=>{}):
+    setNames({[user.uid]:member.name||user.email||user.uid}),[bid,member.role]);
+  return names;
+}
 export const refLabel=(id:string)=>id.slice(0,8).toUpperCase();
 
 

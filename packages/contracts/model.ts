@@ -14,7 +14,7 @@ export const workerTasks=[...registerTasks,'manufacturing','delivery'] as const;
 export type WorkerTask=(typeof workerTasks)[number];
 export type WorkerJob='cashier'|'manager'|'manufacturer'|'delivery';
 export const workerPresets:Record<WorkerJob,WorkerTask[]>={cashier:[...registerTasks],manager:[...workerTasks],manufacturer:['manufacturing'],delivery:['delivery']};
-export type Membership = {role:'owner'|'cashier'; active:boolean; register:string; store?:string; job?:WorkerJob; tasks?:WorkerTask[]};
+export type Membership = {role:'owner'|'cashier'; active:boolean; register:string; store?:string; job?:WorkerJob; tasks?:WorkerTask[]; name?:string};
 export const canDo=(membership:Membership,task:WorkerTask)=>membership.role==='owner'||(membership.tasks??workerPresets.cashier).includes(task);
 export type Product = {id:string; name:string; sku:string; reference?:string; barcode:string; category:string; unit:string; price:number; active:boolean; version:number; vatRateBps?:number; image?:string};
 export const productReference=(p:{reference?:string;barcode?:string;sku?:string})=>p.reference?.trim()||p.barcode?.trim()||p.sku?.trim()||'';

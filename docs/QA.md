@@ -151,3 +151,11 @@ The limit is one SKU per sale. Secure onboarding, invitations, product and thres
 - 15 Firestore rules tests, 4 unit tests, TypeScript, both Vite builds and `site:smoke` passed. The customer-name test was updated to the rule released on 2026-12-23. Every owner, manager and cashier screen was opened in Chrome without errors, and saved 60×45, 30×50 and 40×30 mm label PDFs decoded at 203 dpi.
 - Not exercised: a real label printer, a real camera, the Android and Windows apps, and the hosted database.
 - Stock CSV: the template, import and export now include a `reference` column at the end. Files from both older templates still import, and leading zeros survive a round trip.
+
+## 2026-12-25 · Finances recap, scanning and register settings
+
+- Finances has Daily, Monthly and All dates, a cashier filter, sales and collections per cashier, payments by method, best sellers, sales by hour, day or month, sales by store, and a printed A4 recap of the filtered period.
+- A sale counts for the account that made it and a payment for the account that recorded it. Test sales by an owner, a cashier and a manager added up to the total, and one day matched the Overview page.
+- A barcode reader works from anywhere on Sales and Stock unless a text field is focused. A scanned code is added 80 ms after its last character, so a short barcode no longer matches the start of a longer one. The cart shows the newest item first; receipts keep the order of the sale.
+- Bill format and automatic printing moved to Settings, or to the side menu for cashiers, who have no Settings page.
+- Tested with simulated reader keystrokes. A physical reader and printer were not exercised.

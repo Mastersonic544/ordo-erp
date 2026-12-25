@@ -38,7 +38,8 @@
 
 .stock-picker .list-button{min-height:56px;padding-inline:8px;gap:12px}.stock-picker .list-button>.end{flex-shrink:0}.stock-picker .list-button:hover{background:var(--surface)}
 
-.dashboard{--chart-primary:#087e6c;gap:18px}
+:root{--chart-primary:#087e6c}
+.dashboard{gap:18px}
 .dashboard-heading,.dashboard-period{display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap}
 .dashboard-heading h1{font-size:clamp(24px,4vw,34px);letter-spacing:-.04em}
 .dashboard-quick-dates{display:flex;gap:4px;padding:3px;background:#edf3f2;border-radius:10px}
@@ -241,3 +242,26 @@
 .sale-side .checkout .checkout-actions button{min-height:36px;padding:7px 10px}
 .sale-side .checkout .receipt-print-option{font-size:12px}
 @media(max-width:699px){.embedded-top{align-items:stretch}.embedded-top .store-picker{flex:1 1 100%}.embedded-top .embedded-receipts{margin-inline-start:0}}
+
+.finance-recap-cards .dashboard-bars{max-height:21rem;overflow:auto;padding-inline-end:4px}
+.finance-recap-cards .dashboard-bars li>div:first-child>span{min-width:0;overflow-wrap:anywhere}
+.finance-recap{display:none}
+@page finance-recap{margin:12mm}
+@media print{
+  body:has(>.finance-recap)>*:not(.finance-recap){display:none!important}
+  .finance-recap{display:block;page:finance-recap;color:#111715;font-size:9.5pt;line-height:1.35}
+  .finance-recap,.finance-recap *{visibility:visible}
+  .finance-recap-head{display:flex;align-items:center;gap:5mm;border-bottom:.5mm solid #087a64;padding-bottom:4mm}
+  .finance-recap-head img{max-width:26mm;max-height:16mm;object-fit:contain}
+  .finance-recap-head .end{margin-inline-start:auto}
+  .finance-recap h1{font-size:17pt}
+  .finance-recap-figures{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 6mm;margin:4mm 0}
+  .finance-recap-figures>div{display:flex;justify-content:space-between;gap:3mm;border-bottom:.2mm solid #dce3e0;padding:1.3mm 0}
+  .finance-recap-figures dd{margin:0;font-weight:700;white-space:nowrap}
+  .finance-recap table{break-inside:avoid;width:100%;border-collapse:collapse;margin-top:5mm}
+  .finance-recap caption{text-align:start;font-size:11.5pt;font-weight:700;padding-bottom:1mm;break-after:avoid}
+  .finance-recap th,.finance-recap td{padding:1mm 1.5mm;border-bottom:.2mm solid #dce3e0;text-align:end;white-space:nowrap}
+  .finance-recap th{color:#087a64;border-color:#087a64}
+  .finance-recap :is(th,td):first-child{text-align:start;white-space:normal;width:46%}
+  .finance-recap tr{break-inside:avoid}
+}

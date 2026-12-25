@@ -1,6 +1,6 @@
 import {Scanner,BarcodeField} from '../../../packages/contracts/Barcode';
 import {ItemImage} from '../../../packages/contracts/ItemImage';
-import {BillFormatSelect,useBillFormat,useBillTemplates} from '../../../packages/contracts/Bill';
+import {AutoPrintOption,BillFormatSelect,useAutoPrint,useBillFormat,useBillTemplates} from '../../../packages/contracts/Bill';
 import {BillStudio} from './BillStudio';
 import {BarcodeStudio} from './BarcodeStudio';
 import {StockExport} from './StockExport';
@@ -9,7 +9,7 @@ import { useEffect,useRef,useState,useSyncExternalStore } from 'react';
 import { collection,getDocFromServer,onSnapshot,orderBy,query,runTransaction,where,Timestamp } from 'firebase/firestore';
 import { signOut } from 'firebase/auth';
 import { canDo,collectCash,countStock,money,paidAmount,paymentRevisions,parseUnitCost,productReference,reportProfit,saleLines,storeDoc,type Product,type Stock,type Sale,type Payment } from '../../../packages/contracts/model';
-import { auth,db,Icon,Logo,MobileMenu,Connectivity,SignIn,SessionWait,time,refLabel,rememberedBusiness,useAuth,useFeed,useSession,useTask,ownRecords,type Session } from '../../../packages/contracts/ui';
+import { auth,db,Icon,Logo,MobileMenu,Connectivity,SignIn,SessionWait,time,refLabel,rememberedBusiness,useAuth,useFeed,useSession,useTask,useScanToSearch,ownRecords,type Session } from '../../../packages/contracts/ui';
 import '../../../packages/design-tokens/base.css';
 import './mobile.css';
 import { Manage } from './Manage';
@@ -72,6 +72,7 @@ function Owner({session}:{session:Session}){
   const {feed,online,loading,error}=useFeed(session);
   const templates=useBillTemplates(bid);
   const [billSize,setBillSize]=useBillFormat(session);
+  const [autoPrint,setAutoPrint]=useAutoPrint(session);
   const receiptTemplate=templates[billSize];
   const canManageBill=isOwner||session.member.job==='manager';
   const [route,setRoute]=useState(currentRoute);
@@ -82,6 +83,8 @@ function Owner({session}:{session:Session}){
   const [seen,setSeen]=useState<Set<string>>(()=>new Set());
   const [tab,setTab]=useState('All');
   const [search,setSearch]=useState('');
+  const searchBox=useRef<HTMLInputElement>(null);
+  useScanToSearch(searchBox,route==='stock');
   const [inventoryState,setInventoryState]=useState('active');
   const [storeId,setStoreId]=useState(isOwner?'main':memberStore);
   const [registerStore,setRegisterStore]=useState(isOwner?'main':memberStore);
@@ -271,7 +274,7 @@ function Owner({session}:{session:Session}){
       online={online} parse={cells=>stockEntry(cells,b.exponent)} save={(entry,key)=>addStockEntry(db,bid,user.uid,storeId,entry,key)}
       help="Missing name or selling price keeps an item out of Sales. Missing supplier shows a warning. Blank costs, TVA, counts and thresholds default to zero."/>}
     {route==='stock'&&<div className="stack">
-      <div className="form-fields"><label>{tr("Search by name or barcode")}<input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></label>
+      <div className="form-fields"><label>{tr("Search by name or barcode")}<input ref={searchBox} type="search" value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.select();}}/></label>
       <label>{tr("Availability")}<select value={inventoryState} onChange={e=>setInventoryState(e.target.value)}>
         <option value="active">{tr("Active items")}</option><option value="archived">{tr("Archived items")}</option><option value="low">{tr("Low or out of stock")}</option><option value="all">{tr("All items")}</option>
       </select></label></div><Scanner onFound={value=>{setSearch(value);return true;}}/>
@@ -332,6 +335,9 @@ function Owner({session}:{session:Session}){
         <button type="button" role="switch" aria-label={tr("Sales in inbox")} aria-checked={!mute} onClick={()=>setMute(!mute)}>{mute?tr("Show sales in inbox"):tr("Mute sales in inbox")}</button>
         <StockAlertSettings session={session}/><AndroidAlerts session={session}/>
       </>}/>}<section className="panel module-card"><h2>{tr("Business")}</h2><dl className="detail"><dt>{tr("Store")}</dt><dd>{b.storeName}</dd><dt>{tr("Currency")}</dt><dd>{b.currency}</dd><dt>{tr("Timezone")}</dt><dd>{b.timezone}</dd><dt>{tr("Role")}</dt><dd>{tr(isOwner?"Owner":"Manager")}</dd><dt>{tr("Account")}</dt><dd>{user.email}</dd></dl></section>
+      <section className="panel module-card"><h2>{tr("Receipt printing")}</h2>
+        <BillFormatSelect size={billSize} onChange={setBillSize}/><AutoPrintOption enabled={autoPrint} onChange={setAutoPrint}/>
+        <p className="quiet">{tr("Saved for your account on this device.")}</p></section>
       {canManageBill&&<section className="panel module-card"><div className="module-card-heading"><Icon name="quote"/><h2>{tr("Bill creation studio")}</h2></div>
         <p className="quiet">{tr("Customize the printed bill layout, theme and elements for Small, Medium and Large formats.")}</p>
         <div className="module-actions"><button type="button" className="primary" onClick={()=>go('bill-studio')}>{tr("Open bill studio")}</button></div></section>}

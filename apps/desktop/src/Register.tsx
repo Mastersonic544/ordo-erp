@@ -5,11 +5,11 @@ import { useEffect,useMemo,useRef,useState,type ReactNode } from 'react';
 import { invoke,isTauri } from '@tauri-apps/api/core';
 import { signOut } from 'firebase/auth';
 import { basketLineLimit,canDo,collectCash,discountedLineTotal,money,paidAmount,parseMoney,paymentChannels,paymentRevisions,priceBasket,productReference,sellBasket,type Basket,type Payment,type PaymentChannel,type Product,type Sale,type SaleMethod } from '../../../packages/contracts/model';
-import { auth,db,Icon,Logo,MobileMenu,Connectivity,useFeed,useTask,refLabel,time,type Session } from '../../../packages/contracts/ui';
+import { auth,db,Icon,Logo,MobileMenu,Connectivity,useFeed,useScanToSearch,useTask,refLabel,time,type Session } from '../../../packages/contracts/ui';
 import { cleanCustomerName,saveCustomer,watchCustomers,type Customer } from '../../../packages/contracts/customers';
 import { saveQuote,type Quote } from '../../../packages/contracts/quotes';
 import { Quotes } from './Quotes';
-import { BillFormatSelect,ReceiptDocument,useBillFormat,useBillTemplates } from '../../../packages/contracts/Bill';
+import { AutoPrintOption,BillFormatSelect,ReceiptDocument,useAutoPrint,useBillFormat,useBillTemplates } from '../../../packages/contracts/Bill';
 import type { BillSize,BillTemplate } from '../../../packages/contracts/billDefaults';
 import { BalancePayment } from './BalancePayment';
 import {printPage} from '../../../packages/contracts/pdfDelivery';
@@ -60,8 +60,7 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
   const {business,bid,user,member}=session;
   const store=member.store??'main';
   const scope={tenant:bid,account:user.uid,register:member.register+(store==='main'?'':'@'+store)};
-  const printKey='ordo:receipt-print:'+bid+':'+user.uid;
-  const [autoPrint,setAutoPrint]=useState(()=>{try{return localStorage.getItem(printKey)==='true';}catch{return false;}});
+  const [autoPrint,setAutoPrint]=useAutoPrint(session);
   const [printAfter,setPrintAfter]=useState('');
   const storageKey=JSON.stringify(['ordo-basket',bid,user.uid,member.register,store]);
   const {feed,online,loading,error}=useFeed(session,true);
@@ -169,7 +168,7 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
       if(quantity>999||quantity>(stock(product.id)?.quantity??0))throw Error('Available stock is below the requested quantity.');
       const line={product:product.id,quantity,price:product.price,version:product.version,
         itemDiscount:Math.min(existing?.itemDiscount??0,product.price*quantity),itemDiscountBps:existing?.itemDiscountBps};
-      const next=existing?lines.map(l=>l.product===product.id?line:l):[...lines,line];
+      const next=[...lines.filter(l=>l.product!==product.id),line];
       await persist({...draft,id:draft?.id??crypto.randomUUID(),lines:next,
         basketDiscount:Math.min(draft?.basketDiscount??0,priceBasket(next).subtotal)});
       if(fromSearch){setQuery('');search.current?.focus();}
@@ -186,6 +185,13 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
     window.addEventListener('ordo:barcode',scanned);
     return ()=>window.removeEventListener('ordo:barcode',scanned);
   });
+  useScanToSearch(search,view==='sales'||quoting);
+  useEffect(()=>{
+    if(!lookup)return;
+    // Wait for the code to finish, or a short barcode would match the start of a longer one.
+    const timer=setTimeout(()=>addBarcode(lookup),80);
+    return ()=>clearTimeout(timer);
+  },[lookup]);
   function changeQuantity(productId:string,quantity:number){
     if(!draft||draft.method||task.busy||!Number.isInteger(quantity)||quantity<0)return;
     const current=lines.find(line=>line.product===productId);
@@ -272,6 +278,7 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
       {staffManufacturing&&<button className={view==='manufacturing'?'selected':'flat'} onClick={()=>setView('manufacturing')}><Icon name="manufacturing"/>{tr("Manufacturing")}</button>}
       {allowCustomers&&<button className={view==='customers'?'selected':'flat'} onClick={()=>{task.clear();setView('customers');}}><Icon name="customers"/>{tr("Customers")}</button>}
       {!embedded&&<label>{tr("Language")}<select value={language()} onChange={e=>setLanguage(e.target.value==='fr'?'fr':'en')}><option value="en">English</option><option value="fr">Français</option></select></label>}
+      {!embedded&&allowSales&&<><BillFormatSelect size={billSize} onChange={setBillSize}/><AutoPrintOption enabled={autoPrint} onChange={setAutoPrint}/></>}
       {!embedded&&<button className="logout" onClick={()=>void signOut(auth)}>{tr("Sign out")}</button>}
     </>;
   return <div className={embedded?'register embedded-register':'register'+(phone()?' native-phone':'')}>{!embedded&&<header className="row between wrap"><div className="row wrap"><MobileMenu>{links}</MobileMenu><Logo/><span className="muted">{currentStore}</span></div>
@@ -311,7 +318,7 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
               e.preventDefault();
               const match=lookup&&(feed.products.find(p=>p.active&&(p.barcode.toLowerCase()===lookup||p.sku.toLowerCase()===lookup))??(products.length===1?products[0]:undefined));
               if(match)add(match,true);
-            }}><input ref={search} aria-label={tr("Search catalog")} type="search" placeholder={tr("Search by name or barcode")} value={query} onChange={e=>{const value=e.target.value;setQuery(value);const scanned=value.trim().toLowerCase();if(scanned){const product=feed.products.find(p=>p.active&&(p.barcode.toLowerCase()===scanned||p.sku.toLowerCase()===scanned));if(product)add(product,true);}}}/>
+            }}><input ref={search} aria-label={tr("Search catalog")} type="search" placeholder={tr("Search by name or barcode")} value={query} onChange={e=>setQuery(e.target.value)}/>
             <select aria-label={tr("Category")} value={category} onChange={e=>setCategory(e.target.value)}><option value="">{tr("All categories")}</option>{categories.map(x=><option key={x}>{x}</option>)}</select>
             {phone()?<button type="button" onClick={()=>phone()?.scanBarcode()}><Icon name="barcode"/> {tr("Scan barcode")}</button>:<Scanner onFound={addBarcode}/>}</form>
             <div className="body-rows">
@@ -349,10 +356,6 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
               </>}
               {(business.advanced||effectiveMethod==='cash')&&<><label>{tr(business.advanced?"Amount paid or proposed deposit":"Cash received")}<input inputMode="decimal" placeholder={(business.advanced?total:0).toString()==='0'?(0).toFixed(business.exponent):(total/10**business.exponent).toFixed(business.exponent)} disabled={!!draft?.method||task.busy} value={draft?.received==null?received:(draft.received/10**business.exponent).toFixed(business.exponent)} onChange={e=>setReceived(e.target.value)}/></label>
               {!business.advanced&&<div className="row between"><span>{tr("Change")}</span><strong>{change===undefined?'—':moneyOf(change)}</strong></div>}</>}
-              {allowSales&&!quoting&&<BillFormatSelect size={billSize} onChange={setBillSize}/>}
-              {allowSales&&!quoting&&<label className="row receipt-print-option"><input type="checkbox" checked={autoPrint} onChange={e=>{
-                const enabled=e.target.checked;setAutoPrint(enabled);try{localStorage.setItem(printKey,String(enabled));}catch{}
-              }}/>{tr("Print receipt after sale")}</label>}
               <div className="row wrap checkout-actions">
                 {allowSales&&!quoting&&<button ref={finalizeButton} className="primary" disabled={!draft||!online||task.busy||!ready} onClick={()=>void task.run(finalize)}>{tr(draft?.method?'Retry checkout':'Finalize sale')}</button>}
                 {allowQuotes&&<button className={quoting?'primary':undefined} disabled={!draft||!customerInput||!online||task.busy||!!draft.method} onClick={()=>void task.run(quote)}>{tr("Create quote")}</button>}
@@ -361,7 +364,7 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
             {last&&!quoting&&<div className="panel row between wrap sale-complete"><p className="ok" role="status">Sale recorded · {refLabel(last.id)}</p><div className="row wrap"><button onClick={()=>openHistory(last.id)}>{tr("Open receipt")}</button><button onClick={printPage}>{tr("Print receipt")}</button></div></div>}
               <section className="panel basket"><div className="row between"><h2>{tr("Cart")}</h2><small aria-live="polite">{lines.reduce((sum,line)=>sum+line.quantity,0)} items</small></div>
                 {lines.length===0?<p className="empty">{tr("Choose an item from the list or scan its barcode.")}</p>:
-                  <div className="lines">{lines.map((line,index)=>{
+                  <div className="lines">{/* Newest first here; the receipt keeps the order of the sale. */lines.map((line,index)=>{
                     const name=feed.products.find(product=>product.id===line.product)?.name??line.product;
                     const locked=task.busy||!!draft?.method;
                     const max=Math.min(999,stock(line.product)?.quantity??0);
@@ -386,7 +389,7 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
                       </div>
 
                     </div>;
-                  })}</div>}
+                  }).reverse()}</div>}
               </section>
           </div>
         </div>

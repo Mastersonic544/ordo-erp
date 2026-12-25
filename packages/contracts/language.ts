@@ -595,6 +595,31 @@ Save barcode layout|Enregistrer la mise en page du code-barres
 Click the pen on any barcode label to edit its layout. The default label size is 40 mm × 30 mm.|Cliquez sur le stylo d’une étiquette code-barres pour modifier sa mise en page. La taille par défaut est 40 mm × 30 mm.
 Tokens: {name} {price} {code} {reference} {business} {store}|Variables : {name} {price} {code} {reference} {business} {store}
 Drag|Glisser
+Receipt printing|Impression des reçus
+Saved for your account on this device.|Enregistré pour votre compte sur cet appareil.
+All cashiers|Tous les caissiers
+Cashier|Caissier
+Sales by cashier|Ventes par caissier
+Payments by method|Paiements par mode
+Payments|Paiements
+Best-selling items|Articles les plus vendus
+Sales by hour|Ventes par heure
+Sales by day|Ventes par jour
+Sales by month|Ventes par mois
+Collected|Encaissé
+Average receipt|Reçu moyen
+Items sold|Articles vendus
+Discounts given|Remises accordées
+TVA on sales|TVA sur les ventes
+Paid to suppliers|Payé aux fournisseurs
+Collected minus suppliers|Encaissé moins fournisseurs
+Print recap|Imprimer le récapitulatif
+Daily recap|Récapitulatif du jour
+Monthly recap|Récapitulatif du mois
+Full recap|Récapitulatif complet
+Printed|Imprimé le
+All stores|Tous les magasins
+Month|Mois
 This barcode already belongs to another item.|Ce code-barres appartient déjà à un autre article.
 Logo height (mm)|Hauteur du logo (mm)
 Select an element to change its text, position, size and style.|Sélectionnez un élément pour modifier son texte, sa position, sa taille et son style.
