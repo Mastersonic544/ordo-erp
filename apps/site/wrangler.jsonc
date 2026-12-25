@@ -1,0 +1,50 @@
+{
+  // Cloudflare Workers + Static Assets deployment for the Ordo public site.
+  //
+  // Before deploying:
+  //   1. Replace account_id below with your Cloudflare account ID.
+  //   2. Set all required Worker secrets in the Cloudflare dashboard:
+  //      SITE_ORIGIN, WEBSITE_FIREBASE_PROJECT_ID, WEBSITE_FIREBASE_API_KEY,
+  //      WEBSITE_FIREBASE_SERVICE_ACCOUNT, ADMIN_EMAIL, ADMIN_UID,
+  //      ERP_FIREBASE_PROJECT_ID, ERP_FIREBASE_API_KEY,
+  //      ERP_FIREBASE_SERVICE_ACCOUNT, TURNSTILE_SITE_KEY, TURNSTILE_SECRET
+  //   3. Optionally configure the rate-limit binding (see below).
+  //
+  // Run: npm run site:deploy
+
+  "name": "ordo-site",
+  "main": "worker.mjs",
+  "compatibility_date": "2025-01-01",
+  "account_id": "REPLACE_WITH_YOUR_CLOUDFLARE_ACCOUNT_ID",
+
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+
+  // Rate-limiting binding (optional but recommended in production).
+  // To enable: create a Rate Limiting rule in the Cloudflare dashboard,
+  // then uncomment the block below and set namespace_id to the rule's ID.
+  // Without it, public endpoints accept all traffic (safe for development).
+  //
+  // "unsafe": {
+  //   "bindings": [
+  //     {
+  //       "type": "ratelimit",
+  //       "name": "REQUEST_LIMITER",
+  //       "namespace_id": "YOUR_RATE_LIMIT_RULE_ID",
+  //       "simple": { "limit": 20, "period": 60 }
+  //     }
+  //   ]
+  // },
+
+  "observability": {
+    "enabled": true
+  },
+
+  "env": {
+    "preview": {
+      "name": "ordo-site-preview"
+    }
+  }
+}

@@ -92,3 +92,62 @@ The limit is one SKU per sale. Secure onboarding, invitations, product and thres
 - TypeScript and the web build passed. All 10 isolated Firestore tests passed, including repeat deposits, receipt version sequencing, cash change and closure. The Rust test and Android Kotlin compile passed.
 - Local review limits include three raw materials per production run and 120 source sales per issued invoice. Payment instruments are recorded when the operator enters them. A separate pending-clearance ledger and live scheduled push delivery were not verified. Cloudflare, the installed Windows register and the phone were not updated.
 
+# ORDO 0.2.0 release
+
+- The mobile menu hotfix uses a separate drawer and backdrop so Android WebView can display and receive taps on the drawer. Verified on the physical phone that Stock, Devis, and Settings appeared, and that selecting Stock closed the drawer and opened the inventory page.
+
+- The browser and Android use the new public Worker at `https://ordo.yassdh544.workers.dev/`. The Windows build uses the same Firebase Auth and hosted Firestore project, `ordo-workspace-demo`. The older Worker continues to provide the protected account and notification API.
+- Hosted sign-in loaded existing demo data and denied a cross-business catalog read. Firestore rules support a separate membership document for each account in each business, including several owner-role admins.
+- The four-line devis conversion passed the Firestore rules suite. Retrying created no extra sale, stock movement or payment. Verified the hosted conversion form starts the actual amount received at zero.
+- Windows installer ran successfully and the installed Tauri executable reported 0.2.0. Android APK installed over ADB and package metadata reported 0.2.0. The mobile drawer was verified at phone width in the deployed browser. The APK uses the existing debug signing key for this test release.
+
+## Discounts, Delivery, and CSV import
+
+- The 14-test Firestore emulator suite passed. It covers discounts on a four-item devis conversion, discounted TVA and profit, a fully discounted checkout without a payment entry, restricted delivery reads and status moves, and access revocation.
+- Stock and Manufacturing CSV tests cover exact headers, UTF-8 text, quoted cells, Excel semicolon separators and decimal commas, physical row numbers, missing fields, import permissions, and retrying a previously imported row.
+- TypeScript, both Vite builds, the Rust test, and the Android debug APK build passed. Delivery browser and Android system alerts depend on permission and an active app connection. The native Android notification and file picker were compiled without a device interaction test.
+
+
+## 2026-12-17 · Stock CSV and barcodes
+
+- TypeScript and Vite web/register production builds passed. All 14 emulator tests passed. Isolated release rules also tested missing name/price, owner correction, duplicate barcode rejection, worker import denial and first barcode assignment.
+- Generated Code 128, Code 39 and EAN-13 symbols decoded with ZXing. A CSV text expression round-tripped a 20-digit barcode including leading zeros. Excel itself, signed-in visual layout, real cameras and physical printing were not exercised.
+- Verified the published Cloudflare HTML, CSS, service worker and JS assets byte-for-byte at ordo.yassdh544.workers.dev. Native installers were not released in this web update.
+
+## 2026-12-17 · Register discount controls
+- TypeScript passed. The rendered discount input preserved 12.5 when toggling amount to percent and back in jsdom. All 14 emulator tests passed, including combined item and basket discounts, tax, quote conversion and profit.
+- Local checks only. Physical device layout and hosted checkout remain unverified.
+
+## 2026-12-23 · Hotfix: manager stock edits and larger baskets
+
+- Manager job accounts now enter the owner workspace with store-scoped stock access. They can add items, edit item names and barcodes, adjust stock and archive items. Barcode edits create the new barcode mapping and remove the old mapping in the same transaction; the web barcode field is editable once set.
+- The basket limit is raised from 4 to 5 distinct lines across the web/desktop UI, Rust draft validation, quotes and Firestore rules. Firestore's 1,000-expression request ceiling prevents a larger rules-only basket without a trusted server-side transaction.
+- Firestore emulator rules tests, TypeScript and the production web build are rerun for this hotfix.
+- 15 Firestore emulator tests passed. TypeScript, the production web build and Rust draft tests passed. Firestore rules and the web assets were deployed to ordo-workspace-demo and ordo.yassdh544.workers.dev; live HTML, service worker and JS matched the build, and the account API route responded.
+- Hosted large-basket checkout: the Worker `/api/checkout` endpoint validates the Firebase user/member/store, products, stock, discounts, TVA, customers and quotes, then commits the sale, stock updates, payment and alerts atomically using privileged Firestore REST access. Hosted web baskets allow up to 500 distinct lines; the local emulator remains on the rules-only five-line path. Do not commit direct client basket writes for more than five lines.
+- Hosted production smoke test: created a temporary business with 50 products, completed a 50-line cash checkout through `/api/checkout` (sale total 50.000 TND, payment 50.000 TND, all 50 stocks decremented from 5 to 4), verified idempotent retry returned the same sale, then deleted the temporary business, products, stocks, sale, payment and auth account.
+
+## 2026-12-23 ? Labels, item images, bill studio and sales layout
+
+- Production deployment to `ordo.yassdh544.workers.dev` and Firestore rules `ordo-workspace-demo` completed. Live HTML/CSS/JS assets matched the build; sign-in screen loaded without console errors. Cloudinary Worker secrets were added and signed/unsigned upload credentials were exercised directly against Cloudinary; temporary test assets were deleted. No existing production business data was modified during verification.
+- Item labels now include the barcode, item reference and price for creation and stock detail views. Web and Android scanners keep scanning continuously, ignore unrecognized labels and debounce repeated reads. The Edit item control has an animated dashed border.
+- Added item image upload through the Cloudinary Worker route, placeholder fallback for legacy items, optional cash customer name, Small/Medium/Large print format selection, and a drag-and-drop bill creation studio with element CRUD and theme presets.
+- Sales layout now gives items their own scrollable main column with Payment and Cart in a scrollable right column. Physical label printing, camera scanning and a signed-in live production checkout were not exercised from this environment.
+- Barcode field update: manual barcode entry now swaps the camera icon button for a print-label button; label canvas is prepared even while the tools panel is closed, with a tools toggle for format/rescan/PDF. Deployed to production.
+- Added item Reference (SKU) display as its own column in stock listings, in item details, item edit form, and on register catalog cards. Deployed to production.
+- Sales page header now places Sales/Devis tabs beside the Selling at selector and removes the Checkout heading; payment card spacing/height reduced; advanced checkout blank amount defaults to full payment so customer name is optional for paid sales; exact typed/scanned code auto-adds without pressing Search; barcode field scanner auto-starts when opened.
+- Item image uploads now convert client-side to WebP and the upload Worker also requests Cloudinary format=webp for signed uploads. Verified Cloudinary signed webp conversion and deleted the test asset.
+- Barcode labels are now template-driven like bills: global barcodeTemplates/label Firestore doc (owner/manager writable, active members read), 40x30mm default dimensions, drag/drop Barcode creation studio with add/delete/duplicate elements, dimensions, theme and print/PDF via template renderer; pen button on hover over every label opens the studio; product reference is now a user-entered field shown on labels/listings instead of generated SKU. Worker and Firestore rules deployed. Real label printing, drag interactions and production sign-in not exercised.
+- Reference fallback: stock list, item detail, Register catalog/search and barcode labels now show the user-entered reference; when absent they fall back to the item barcode, then internal SKU, so references always appear. Deployed to production.
+
+
+## 2026-12-25 · Barcode studio repair, manager screens and speed
+
+- One shared editor (`apps/web/src/TemplateStudio.tsx`) now drives the bill and barcode studios. Labels gained logo, business name, store line, wrapped custom text, bar color and the `{business}` and `{store}` tokens. Labels saved before this update still open.
+- Fixed in the studios: typed sizes were clamped at the first digit (60 became 150), "Drag" was printed over every label element, elements could not move sideways, and shrinking a label removed the blank space scanners need.
+- Fixed elsewhere: the barcode stayed in the form after adding an item, portrait label PDFs were cropped, A4 bills printed from Sales started with a blank page, a label printed on Android would have replaced later receipts, and managers could not load Overview, History or customer payments.
+- With 900 items, idle work on Sales and Stock fell from about 340 ms per second to 1 ms, and search from 289 ms to 109 ms per key.
+- Website: Create ERP account returned 503 because a conditional update was rejected. `start-website.cmd` runs the site, admin and demo databases.
+- 15 Firestore rules tests, 4 unit tests, TypeScript, both Vite builds and `site:smoke` passed. The customer-name test was updated to the rule released on 2026-12-23. Every owner, manager and cashier screen was opened in Chrome without errors, and saved 60×45, 30×50 and 40×30 mm label PDFs decoded at 203 dpi.
+- Not exercised: a real label printer, a real camera, the Android and Windows apps, and the hosted database.
+- Stock CSV: the template, import and export now include a `reference` column at the end. Files from both older templates still import, and leading zeros survive a round trip.

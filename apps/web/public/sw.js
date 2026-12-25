@@ -1,4 +1,4 @@
-const CACHE='ordo-shell-v12';
+const CACHE='ordo-shell-v4';
 self.addEventListener('install', event=>event.waitUntil((async()=>{
   const cache=await caches.open(CACHE);
   const response=await fetch('/',{cache:'reload'});
@@ -32,7 +32,8 @@ self.addEventListener('notificationclick',event=>{
   event.waitUntil((async()=>{
     const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
     const open=windows.find(client=>new URL(client.url).origin===self.location.origin);
-    const target=event.notification.data?.url==='/#/history'?'/#/history':'/#/inbox';
+    const requested=event.notification.data?.url;
+    const target=['/#/history','/#/delivery'].includes(requested)?requested:'/#/inbox';
     if(open){await open.navigate(target);await open.focus();}else await self.clients.openWindow(target);
   })());
 });
@@ -40,3 +41,4 @@ self.addEventListener('notificationclick',event=>{
 self.addEventListener('push',event=>event.waitUntil(self.registration.showNotification('ORDO updates',{
   body:'Open your inbox to review new updates.',tag:'ordo-activity',data:{url:'/#/inbox'},
 })));
+

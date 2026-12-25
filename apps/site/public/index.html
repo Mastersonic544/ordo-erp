@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Ordo ERP brings your register, stock and owner operations together.">
+  <title>Ordo ERP — Everything in order</title>
+  <link rel="icon" href="/media/ordo-mark.png">
+  <link rel="stylesheet" href="/site.css">
+  <link rel="stylesheet" href="/hero-media.css">
+  <script defer src="/site.js"></script>
+  <script async defer src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"></script>
+</head>
+<body>
+  <main>
+    <section class="hero" id="home">
+      <header class="navigation">
+        <a class="brand" href="/" aria-label="Ordo home"><img src="/media/ordo-mark.png" alt="">Ordo</a>
+        <nav aria-label="Main navigation"><a href="#features">Features</a><a href="/docs/sales">Documentation</a><a href="#downloads">Get Ordo</a><a class="nav-login" href="https://ordo.yassdh544.workers.dev/">Log In</a><a class="nav-access" href="#join">Request Access</a></nav>
+      </header>
+      <div class="stage" aria-label="Ordo desktop and mobile product previews">
+        <div class="device terminal"><img src="/media/register-native-checkout.png" alt="Genuine Ordo register screen using demo data"></div>
+        <div class="device monitor"><img src="/media/register-checkout-1366.png" alt="Ordo desktop point of sale on demo data"></div>
+        <div class="device phone"><img src="/media/owner-home-390.png" alt="Ordo owner home in the mobile web preview"></div>
+        <div class="prop receipt" aria-hidden="true"></div>
+        <div class="prop scanner" aria-hidden="true"></div>
+        <div class="prop laser" aria-hidden="true"></div>
+        <div class="prop box-scanner" aria-hidden="true"></div>
+        <div class="prop papers" aria-hidden="true"></div>
+        <button class="paper" aria-label="Throw the paper" type="button"><span></span></button>
+        <button class="bin" aria-label="Throw paper into the bin" type="button"><span></span></button>
+      </div>
+      <div class="hero-actions">
+        <p id="throw-hint" role="status" aria-live="polite">Click the paper or bin to continue</p>
+        <a id="hero-cta" class="main-cta locked" href="#join" aria-disabled="true">Get Ordo Right Now</a>
+      </div>
+    </section>
+    <section class="features content" id="features">
+      <div class="section-heading"><h2>Everything your store needs</h2><p>Choose the way you manage your business.</p></div>
+      <div class="feature-grid">
+        <article class="feature-card"><h3>Regular Mode</h3><p>Run the daily work of your store, from checkout to stock and sales follow-up.</p><ul><li><a href="/docs/sales">Sales and discounts <span>↗</span></a></li><li><a href="/docs/inventory">Inventory and stock counts <span>↗</span></a></li><li><a href="/docs/imports">Batch import and stock CSV <span>↗</span></a></li><li><a href="/docs/low-stock">Low-stock alerts <span>↗</span></a></li><li><a href="/docs/approvals">Owner approvals <span>↗</span></a></li><li><a href="/docs/delivery">Delivery orders <span>↗</span></a></li></ul></article>
+        <article class="feature-card advanced"><h3>Advanced Mode</h3><p>Expand your workflow with the advanced tools already available in Ordo.</p><ul><li><a href="/docs/customers">Customer accounts and invoices <span>↗</span></a></li><li><a href="/docs/quotes">Quotes and conversions <span>↗</span></a></li><li><a href="/docs/finances">Finances and payments <span>↗</span></a></li><li><a href="/docs/suppliers">Suppliers <span>↗</span></a></li><li><a href="/docs/manufacturing">Manufacturing <span>↗</span></a></li><li><a href="/docs/imports">Material CSV import <span>↗</span></a></li></ul></article>
+      </div>
+      <div class="downloads" id="downloads" aria-label="Get Ordo on your device">
+        <article class="download desktop-download"><div class="download-visual"><img src="/media/download-desktop.png" alt="Desktop monitor"></div><h3>Get Desktop</h3><p>Windows · Version 0.2.1</p><a class="download-button" href="/downloads/ORDO-Windows-0.2.1-x64-setup.exe" download>Download for Windows</a></article>
+        <article class="download mobile-download"><div class="download-visual"><img src="/media/download-mobile.png" alt="Smartphone"></div><h3>Get Mobile</h3><p>Android · Version 0.2.1</p><a class="download-button" href="/downloads/ORDO-Android-0.2.1.apk" download>Download for Android</a></article>
+        <article class="download web-download"><div class="download-visual"><img src="/media/download-web.png" alt="Laptop"></div><h3>Web Version</h3><p>Open Ordo in your browser</p><a class="download-button" href="https://ordo.yassdh544.workers.dev/">Launch Ordo Web</a></article>
+      </div>
+    </section>
+    <section class="join content" id="join">
+      <div class="join-image"><img src="/media/salesman.png" alt="Car salesman standing in a showroom and presenting a vehicle"></div>
+      <div class="join-form"><h2>Join Ordo</h2><p>Tell us about your business to request access.</p>
+        <form id="lead-form">
+          <label>Name<input name="name" autocomplete="name" maxlength="120" required></label>
+          <label>Email<input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+          <label>Phone<input name="phone" type="tel" autocomplete="tel" maxlength="40" required></label>
+          <label>Business name<input name="business" autocomplete="organization" maxlength="120" required></label>
+          <label>Message (optional)<textarea name="message" maxlength="1000" rows="3"></textarea></label>
+          <label class="consent"><input name="consent" type="checkbox" required> I agree to be contacted about my access request.</label>
+          <div id="turnstile"></div>
+          <button class="main-cta" type="submit">Request access</button>
+          <p id="form-status" role="status" aria-live="polite"></p>
+        </form>
+      </div>
+    </section>
+  </main>
+  <footer><a href="/terms">Terms &amp; Conditions</a><a href="/policy">Company Policy</a></footer>
+</body>
+</html>

@@ -1,0 +1,213 @@
+/*
+ * hero-media.css
+ * Overrides the CSS-drawn devices and props with the real PNG assets.
+ * Every device/prop is a transparent PNG positioned inside the stage.
+ * The CSS shapes in site.css are fully neutralised below.
+ */
+
+/* ── Shared reset for all PNG elements ───────────────────────────────────── */
+.device,
+.prop,
+.paper,
+.bin {
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-size: contain;
+  background-position: center bottom;
+  box-shadow: none;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  transform: none;
+}
+
+/* Kill all CSS pseudo-element hardware drawings */
+.device::before,
+.device::after,
+.prop::before,
+.prop::after,
+.terminal-base,
+.monitor-stand {
+  content: none !important;
+  display: none !important;
+}
+
+/* Device <img> tags sit inside the PNG frame at exact pixel offsets */
+.device img {
+  position: absolute;
+  background: transparent;
+  border-radius: 0;
+  object-fit: fill;
+}
+
+/* ── Monitor (center, largest) ───────────────────────────────────────────── */
+.monitor {
+  background-image: url('/media/desktop-monitor.png');
+  top: 0;
+  left: 32%;
+  width: 40%;
+  height: 87%;
+  z-index: 2;
+}
+/* Screen inset: position the screenshot inside the monitor bezel */
+.monitor img {
+  top: 15%;
+  left: 9%;
+  width: 82%;
+  height: 50%;
+}
+
+/* ── POS Terminal (left) ─────────────────────────────────────────────────── */
+.terminal {
+  background-image: url('/media/pos-terminal.png');
+  top: 24%;
+  left: 9%;
+  width: 29%;
+  height: 66%;
+  clip-path: none;
+  transform: none;
+  z-index: 3;
+}
+/* Screen inset: trapezoidal clip matches the terminal's angled display */
+.terminal img {
+  top: 12%;
+  left: 8%;
+  width: 84%;
+  height: 52%;
+  clip-path: polygon(4% 0, 96% 0, 100% 100%, 0 100%);
+}
+
+/* ── Phone (right) ───────────────────────────────────────────────────────── */
+.phone {
+  background-image: url('/media/phone.png');
+  top: 27%;
+  left: 66%;
+  width: 24%;
+  height: 61%;
+  z-index: 3;
+}
+.phone img {
+  top: 5.5%;
+  left: 28.5%;
+  width: 43%;
+  height: 88.5%;
+  object-fit: cover;
+  object-position: top;
+  border-radius: 5%;
+}
+
+/* ── Props ───────────────────────────────────────────────────────────────── */
+.receipt {
+  background-image: url('/media/receipt-printer.png');
+  left: 0;
+  top: 61%;
+  width: 17%;
+  height: 34%;
+}
+
+.scanner {
+  background-image: url('/media/handheld-scanner.png');
+  left: 20%;
+  top: 68%;
+  width: 13%;
+  height: 31%;
+  clip-path: none;
+}
+
+.laser {
+  background-image: url('/media/laser-printer.png');
+  left: 42%;
+  top: 65%;
+  width: 21%;
+  height: 32%;
+  background-color: transparent;
+  box-shadow: none;
+}
+.laser::before,
+.laser::after {
+  display: none;
+}
+
+.box-scanner {
+  background-image: url('/media/box-scanner.png');
+  left: 64%;
+  top: 75%;
+  width: 11%;
+  height: 24%;
+  border: 0;
+}
+
+.papers {
+  background-image: url('/media/paperwork.png');
+  left: -2%;
+  top: 82%;
+  width: 12%;
+  height: 20%;
+  transform: none;
+  background-color: transparent;
+}
+
+/* ── Paper ball (interactive) ────────────────────────────────────────────── */
+.paper {
+  left: 31%;
+  top: 81%;
+  width: 9%;
+  height: 19%;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  background: transparent;
+}
+.paper span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-image: url('/media/paper-ball.png');
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-color: transparent;
+  clip-path: none;
+  filter: none;
+}
+
+/* ── Trash bin (drop target) ─────────────────────────────────────────────── */
+.bin {
+  left: 85%;
+  top: 49%;
+  width: 16%;
+  height: 47%;
+  padding: 0;
+  background: transparent;
+}
+.bin span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-image: url('/media/trash-bin.png');
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center bottom;
+  background-color: transparent;
+  border: 0;
+  border-radius: 0;
+  clip-path: none;
+  box-shadow: none;
+}
+
+/* ── Preview label ───────────────────────────────────────────────────────── */
+.preview-label {
+  bottom: -14px;
+}
+
+/* ── Responsive: 700px and below ─────────────────────────────────────────── */
+@media (max-width: 700px) {
+  .monitor { left: 30%; width: 43%; height: 79%; top: 5%; }
+  .terminal { left: 5%;  width: 31%; height: 59%; top: 31%; }
+  .phone    { left: 66%; top: 34%;   width: 26%;  height: 54%; }
+  .bin      { left: 84%; width: 17%; height: 41%; top: 51%; }
+  .paper    { left: 30%; top: 78%;   width: 12%;  height: 24%; }
+  .laser    { left: 42%; top: 69%; }
+  .receipt  { top: 64%; }
+  .preview-label { max-width: 95%; bottom: -16px; }
+}

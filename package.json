@@ -10,11 +10,21 @@
     "build:web": "vite build --config apps/web/vite.config.ts",
     "build:register": "vite build --config apps/desktop/vite.config.ts",
     "desktop": "cd apps/desktop && tauri dev",
-    "build:desktop": "cd apps/desktop && tauri build"
+    "build:desktop": "cd apps/desktop && tauri build",
+    "site:emulators": "firebase emulators:start --project demo-ordo-website --only auth,firestore --config apps/site/firebase.json",
+    "site:emulators-erp": "firebase emulators:start --project demo-ordo-erp-site-test --only auth,firestore --config apps/site/firebase-erp-test.json",
+    "site:seed-admin": "node apps/site/scripts/seed-admin.mjs",
+    "site:dev": "node apps/site/scripts/dev.mjs",
+    "site:smoke": "node apps/site/scripts/smoke.mjs",
+    "site:deploy": "cd apps/site && npx wrangler deploy",
+    "site:deploy:preview": "cd apps/site && npx wrangler deploy --env preview"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",
+    "@zxing/browser": "^0.2.1",
+    "@zxing/library": "^0.23.0",
     "firebase": "13.4.0",
+    "jsbarcode": "^3.12.3",
     "jspdf": "4.2.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"

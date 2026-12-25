@@ -1,18 +1,21 @@
 import {useEffect,useState} from 'react';
-import {collection,onSnapshot,query,Timestamp,where} from 'firebase/firestore';
+import {collection,onSnapshot,orderBy,query,Timestamp,where} from 'firebase/firestore';
 import {tr} from '../../../packages/contracts/language';
-import {money,paymentChannels,saleLines,type Count,type Payment,type Product,type Sale} from '../../../packages/contracts/model';
+import {canDo,money,paymentChannels,saleLines,type Count,type Payment,type Product,type Sale} from '../../../packages/contracts/model';
 import {type Quote} from '../../../packages/contracts/quotes';
 import {type Activity} from '../../../packages/contracts/activity';
-import {db,refLabel,time,type Session} from '../../../packages/contracts/ui';
+import {db,ownRecords,refLabel,time,type Session} from '../../../packages/contracts/ui';
 
 const categories=['All','Inventory','Sales','Payments','Devis','Administration'];
-const groups=['activity','sales','stockCounts','payments','quotes'] as const;
-type Group=(typeof groups)[number];
+type Group='activity'|'sales'|'stockCounts'|'payments'|'quotes';
 type Entry={key:string;actor:string;store?:string;category:string;title:string;detail:string;createdAt:Timestamp;receipt?:string};
 
 export function History({session,stores,products,openReceipt}:{session:Session;stores:{id:string;name:string}[];products:Product[];openReceipt:(id:string)=>void}){
-  const {bid,business}=session;
+  const {bid,business,member,user}=session;
+  const owner=member.role==='owner';
+  // Rules keep the activity log and worker list to owners.
+  const groups:Group[]=owner?['activity','sales','stockCounts','payments','quotes']:
+    ['stockCounts',...(canDo(member,'sales')?['sales','payments'] as const:[]),...(canDo(member,'quotes')?['quotes'] as const:[])];
   const dateInStore=(date:Date)=>new Intl.DateTimeFormat('en-CA',{timeZone:business.timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(date);
   const [from,setFrom]=useState(()=>dateInStore(new Date(Date.now()-6*86400000)));
   const [to,setTo]=useState(()=>dateInStore(new Date()));
@@ -21,15 +24,15 @@ export function History({session,stores,products,openReceipt}:{session:Session;s
   const [workers,setWorkers]=useState<Record<string,string>>({});
   const [results,setResults]=useState<Partial<Record<Group,unknown[]>>>({});
   const [error,setError]=useState('');
-  useEffect(()=>onSnapshot(collection(db,'businesses',bid,'members'),snapshot=>
+  useEffect(()=>owner?onSnapshot(collection(db,'businesses',bid,'members'),snapshot=>
     setWorkers(Object.fromEntries(snapshot.docs.map(row=>[row.id,row.data().name||row.data().email||(row.data().role==='owner'?tr('Owner'):row.id)]))),
-    ()=>setError('History could not be loaded.')),[bid]);
+    ()=>setError('History could not be loaded.')):setWorkers({[user.uid]:user.email??user.uid}),[bid,owner]);
   useEffect(()=>{
     setResults({});setError('');
     if(!from||!to||from>to)return;
     const earliest=Timestamp.fromMillis(Date.parse(from+'T00:00:00Z')-86400000);
     const latest=Timestamp.fromMillis(Date.parse(to+'T00:00:00Z')+172800000);
-    const stops=groups.map(group=>onSnapshot(query(collection(db,'businesses',bid,group),where('createdAt','>=',earliest),where('createdAt','<',latest)),snapshot=>{
+    const stops=groups.map(group=>onSnapshot(query(collection(db,'businesses',bid,group),...(group==='stockCounts'?[]:ownRecords(session)),where('createdAt','>=',earliest),where('createdAt','<',latest),orderBy('createdAt','desc')),snapshot=>{
       setResults(previous=>({...previous,[group]:snapshot.docs.map(row=>({id:row.id,...row.data()}))}));
     },()=>setError('History could not be loaded.')));
     return ()=>stops.forEach(stop=>stop());
@@ -51,7 +54,7 @@ export function History({session,stores,products,openReceipt}:{session:Session;s
     ...((results.quotes??[]) as Quote[]).map(row=>({key:'q'+row.id,actor:row.actor,store:row.store,category:'Devis',title:tr('Quote')+' '+refLabel(row.id),
       detail:row.customer+' · '+format(row.total),createdAt:row.createdAt})),
   ];
-  const seen=entries.filter(row=>row.createdAt&&(!store||row.store===store)&&(kind==='All'||row.category===kind))
+  const seen=entries.filter(row=>row.createdAt&&(store?row.store===store:owner||stores.some(location=>location.id===(row.store??'main')))&&(kind==='All'||row.category===kind))
     .filter(row=>{const day=dateInStore(row.createdAt.toDate());return day>=from&&day<=to;})
     .sort((left,right)=>right.createdAt.toMillis()-left.createdAt.toMillis());
   return <div className="stack"><h1>{tr("History")}</h1>

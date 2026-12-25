@@ -1,0 +1,43 @@
+.bill-document{position:relative;box-sizing:border-box;overflow:visible;padding:0;line-height:1.32;color:#111715;background:#fff;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.bill-document.bill-bordered{border:1px solid var(--bill-accent)}
+.bill-document *{box-sizing:border-box}
+.bill-el{min-width:0;overflow-wrap:anywhere}
+.bill-el-tag{display:none}
+.bill-el.bill-hidden{pointer-events:auto}
+.bill-document.bill-editing .bill-el{cursor:grab;outline:1px dashed transparent;outline-offset:2px;touch-action:none}
+.bill-document.bill-editing .bill-el:hover{outline-color:#13b690}
+.bill-document.bill-editing .bill-el.selected{outline:2px dashed var(--bill-accent);outline-offset:2px}
+.bill-document.bill-editing .bill-el.selected .bill-el-tag{position:absolute;right:-1px;top:-14px;display:block;background:var(--bill-accent);color:#fff;font:600 9px/1 Segoe UI,Arial,sans-serif;padding:3px 5px;border-radius:4px;pointer-events:none}
+.bill-logo img{display:inline-block;max-width:100%;max-height:18mm;width:auto;height:auto;object-fit:contain}
+.bill-document[data-size="small"] .bill-logo img{max-height:10mm}
+.bill-document[data-size="medium"] .bill-logo img{max-height:14mm}
+.bill-meta{margin-top:.5mm;opacity:.82}
+.bill-divider{border-top:1px solid var(--bill-accent);height:0;margin:1mm 0}
+.bill-items{width:100%;border-collapse:collapse;table-layout:fixed}
+.bill-items th,.bill-items td{text-align:left;padding:.7mm .3mm;border-bottom:.2mm solid rgba(127,140,134,.35);vertical-align:top;font-weight:inherit}
+.bill-items th{font-weight:700;color:var(--bill-accent);border-bottom:.35mm solid var(--bill-accent)}
+.bill-items .bill-qty{width:10%;text-align:center}
+.bill-items .bill-unit{width:27%;text-align:right}
+.bill-items .bill-amount{width:29%;text-align:right;white-space:nowrap}
+.bill-document[data-size="small"] .bill-items .bill-qty{width:12%}
+.bill-document[data-size="small"] .bill-items .bill-unit{display:none}
+.bill-document[data-size="small"] .bill-items .bill-amount{width:40%}
+.bill-discount{display:block;opacity:.72;font-size:.85em}
+.bill-rows{margin:0;padding:0}
+.bill-row{display:flex;align-items:baseline;justify-content:space-between;gap:2mm;padding:.45mm 0}
+.bill-row dt,.bill-row dd{margin:0}
+.bill-row dd{text-align:right;white-space:nowrap}
+.bill-row-strong{font-weight:800;font-size:1.15em;color:var(--bill-accent);border-top:.3mm solid var(--bill-accent);margin-top:.6mm;padding-top:1mm}
+.bill-format-select{font-size:13px;font-weight:600;color:var(--muted)}
+.bill-format-select select{min-width:8.5rem;color:var(--ink);font-weight:600}
+.print-receipt-controls{display:flex;flex-wrap:wrap;align-items:end;gap:8px}
+.print-receipt-controls .bill-format-select{flex:1 1 10rem}
+.receipt .bill-document{box-shadow:0 8px 28px #18322822}
+@media print{
+  @page{margin:2mm}
+  .receipt:has(.bill-document){position:static!important;inset:auto!important;padding:0!important;margin:0!important;background:#fff!important}
+  .receipt .bill-document{box-shadow:none!important;margin:0!important;break-inside:avoid}
+  .bill-document[data-size="small"]{width:54mm!important}
+  .bill-document[data-size="medium"]{width:76mm!important}
+  .bill-document[data-size="large"]{width:206mm!important}
+}

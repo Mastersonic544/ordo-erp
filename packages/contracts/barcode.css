@@ -1,0 +1,51 @@
+.owner-workspace main .panel.csv-panel {padding:clamp(18px,3vw,32px);gap:16px;overflow-wrap:anywhere;min-width:0}
+.csv-panel .row,.stock-heading .module-actions{flex-wrap:wrap;gap:10px}
+.stock-picker button.list-button.incomplete {background:#fff1ef;color:#a32219;border-inline-start:4px solid #df382a}
+.stock-picker button.list-button.unsourced {background:#fff8da;color:#775100;border-inline-start:4px solid #e6b500}
+.stock-issue{display:block;color:inherit;font-weight:600;margin-top:4px}
+.barcode-entry{display:flex;gap:8px;align-items:flex-end}
+.barcode-entry-actions{display:flex;gap:6px;align-items:flex-end;flex:none}
+.barcode-entry-actions button{height:44px;min-width:44px;display:grid;place-items:center}
+.barcode-tools-toggle{padding:0 9px;font-weight:800;font-size:16px;letter-spacing:.05em}
+.barcode-entry label{min-width:0;flex:1}
+.barcode-entry button{height:44px}
+.barcode-field,.barcode-tools,.barcode-scan{min-width:0;display:grid;gap:10px}
+.barcode-field{grid-column:1/-1}
+.barcode-tools{padding:14px;background:#f3f7f6;border-radius:14px;color:#182821}
+.barcode-tools button[aria-pressed=true]{background:#075f50;color:white}
+.barcode-tools canvas{max-width:100%;height:auto}
+.barcode-scan button{display:flex;align-items:center;justify-content:center;gap:8px}
+.barcode-scan video{width:100%;max-height:38vh;background:#151515;border-radius:12px}
+.barcode-scan.scanning video{outline:3px solid #13b690;outline-offset:2px}
+.scan-status{margin:0;font-size:13px;font-weight:600;color:#075f50}
+.barcode-label-box{position:relative;display:inline-block;width:fit-content;max-width:100%;vertical-align:top}
+.barcode-label{position:relative;box-sizing:border-box;border-radius:1.5mm;line-height:1.18;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.barcode-label:not(.barcode-label-editing){overflow:hidden}
+.barcode-label-bordered{border:.35mm solid var(--label-accent)}
+.barcode-label *{box-sizing:border-box}
+.barcode-el{min-width:0}
+.barcode-el-text{white-space:nowrap;overflow:hidden;line-height:1.18}
+.barcode-el-wrap{white-space:pre-line}
+.barcode-logo{display:block;width:100%;height:100%;object-fit:contain}
+.barcode-el-tag{display:none}
+.barcode-graphic{display:block;width:100%;height:100%;image-rendering:pixelated}
+.barcode-graphic-invalid{display:grid;place-items:center;height:100%;font-size:7pt;font-weight:700;letter-spacing:.08em;color:#8a9a94}
+.barcode-divider{border-top:.25mm solid;height:0;margin-top:1.2mm}
+.barcode-edit-pen{position:absolute;top:5px;right:5px;z-index:3;display:grid;place-items:center;width:30px;height:30px;border-radius:8px;border:1px solid #cbd9d3;background:#fffffff2;color:#0b5f4f;box-shadow:0 2px 8px #18322826;opacity:0;transform:translateY(-2px);transition:opacity .15s,transform .15s,background .15s;text-decoration:none}
+.barcode-label-box:hover .barcode-edit-pen,.barcode-edit-pen:focus-visible{opacity:1;transform:none}
+.barcode-edit-pen:hover{background:#e8f5ef}
+@media(hover:none){.barcode-edit-pen{opacity:.92;transform:none}}
+.barcode-label-editing{cursor:default}
+.barcode-label-editing .barcode-el{cursor:grab;outline:1px dashed transparent;outline-offset:1.5px;touch-action:none}
+.barcode-label-editing .barcode-el:hover{outline-color:#13b690}
+.barcode-label-editing .barcode-el.selected{outline:2px dashed var(--label-accent);outline-offset:1.5px}
+.barcode-label-editing .barcode-el.selected .barcode-el-tag{position:absolute;right:-.5px;top:-6.5px;display:block;background:var(--label-accent);color:#fff;font:600 4px/1 Segoe UI,Arial,sans-serif;padding:1px 2px;border-radius:2px;pointer-events:none;white-space:nowrap}
+.barcode-el-hidden{opacity:.28}
+.barcode-paper{display:none}
+@media print{
+  body:has(>.barcode-paper)>*:not(.barcode-paper){display:none!important}
+  body:has(>.barcode-paper){margin:0!important;padding:0!important;background:#fff!important}
+  body>img.barcode-paper{visibility:visible!important;display:block!important;max-width:none!important}
+}
+.register .catalog .search-tools{flex-wrap:wrap}
+.register .search-tools .barcode-scan:has(video){flex:1 0 100%;grid-column:1/-1}

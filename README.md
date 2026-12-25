@@ -26,7 +26,7 @@ All seed accounts use the development password `Ordo-demo-2026`.
 | atlas | cashier2@ordo.test | Cashier, register 02 |
 | other | other@ordo.test | Isolated owner |
 
-Sign in as the owner on Windows or web. **Sales** opens the register, **Stock** manages the catalog and per-store inventory, and **Stores** adds locations and assigns cashiers. **Overview** shows sales totals by store and date. Cashiers land in Sales and can open their own receipts. Add items to a basket, take cash or enter a customer name for a sale on account, and print from the completed receipt. Cash received later is recorded on the receipt without a code. Receipts support four distinct items.
+Sign in as the owner on Windows or web. **Sales** opens the register, **Stock** manages the catalog and per-store inventory, and **Stores** adds locations and assigns cashiers. **Overview** shows sales totals by store and date. Cashiers land in Sales and can open their own receipts. Add items to a basket, take cash or enter a customer name for a sale on account, and print from the completed receipt. Cash received later is recorded on the receipt without a code. Hosted checkouts support up to 500 distinct items through the Worker checkout endpoint, committed atomically server-side. The local emulator rules-only path stays at five distinct items. Managers assigned to a store can open the stock workspace to add items, edit names and barcodes, and adjust stock.
  
 For a physical Android test device connected with ADB, forward the laptop's loopback emulators before launching the app:
  

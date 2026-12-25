@@ -59,9 +59,10 @@ export function BusinessSettings({session,online,notifications}:{session:Session
       const file=event.target.files?.[0];event.target.value='';
       if(file)void task.run(async()=>setLogo(await receiptImage(file)));
     }}/></label>
-    <label>{tr("Receipt paper")}<select value={width} onChange={event=>setWidth(event.target.value as typeof width)}>
-      <option value="a4">{tr("Standard paper")}</option><option value="58">58 mm</option><option value="80">80 mm</option>
-    </select></label></div></section>
+    <label>{tr("Default bill format")}<select value={width} onChange={event=>setWidth(event.target.value as typeof width)}>
+      <option value="58">{tr("Small")} ? 58 mm</option><option value="80">{tr("Medium")} ? 80 mm</option><option value="a4">{tr("Large")} ? A4</option>
+    </select></label></div>
+    <div className="module-actions"><button type="button" onClick={()=>{location.hash='#/bill-studio';}}>{tr("Open bill studio")}</button></div></section>
     <section className="panel module-card"><div className="module-card-heading"><Icon name="more"/><h2>{tr("Advanced and notifications")}</h2></div>
     <div className="module-switches">
     <div className="row between"><label htmlFor="advanced-mode">{tr("Advanced mode")}</label>

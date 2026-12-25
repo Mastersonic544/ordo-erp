@@ -1,0 +1,14 @@
+{
+  "name": "ordo",
+  "main": "release-worker.mjs",
+  "compatibility_date": "2026-12-12",
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "account_id": "721def52089db10732f98c7599bc6d0d",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS"
+  },
+  "observability": {
+    "enabled": true
+  }
+}

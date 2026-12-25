@@ -1,9 +1,15 @@
+import {Scanner,BarcodeField} from '../../../packages/contracts/Barcode';
+import {ItemImage} from '../../../packages/contracts/ItemImage';
+import {BillFormatSelect,useBillFormat,useBillTemplates} from '../../../packages/contracts/Bill';
+import {BillStudio} from './BillStudio';
+import {BarcodeStudio} from './BarcodeStudio';
+import {StockExport} from './StockExport';
 import { language,setLanguage,subscribeLanguage,tr } from '../../../packages/contracts/language';
 import { useEffect,useRef,useState,useSyncExternalStore } from 'react';
-import { collection,getDocFromServer,onSnapshot,query,runTransaction,where,Timestamp } from 'firebase/firestore';
+import { collection,getDocFromServer,onSnapshot,orderBy,query,runTransaction,where,Timestamp } from 'firebase/firestore';
 import { signOut } from 'firebase/auth';
-import { collectCash,countStock,money,paidAmount,paymentRevisions,parseUnitCost,reportProfit,saleLines,storeDoc,type Product,type Stock,type Sale,type Payment } from '../../../packages/contracts/model';
-import { auth,db,Icon,Logo,Connectivity,SignIn,SessionWait,time,refLabel,rememberedBusiness,useAuth,useFeed,useSession,useTask,type Session } from '../../../packages/contracts/ui';
+import { canDo,collectCash,countStock,money,paidAmount,paymentRevisions,parseUnitCost,productReference,reportProfit,saleLines,storeDoc,type Product,type Stock,type Sale,type Payment } from '../../../packages/contracts/model';
+import { auth,db,Icon,Logo,MobileMenu,Connectivity,SignIn,SessionWait,time,refLabel,rememberedBusiness,useAuth,useFeed,useSession,useTask,ownRecords,type Session } from '../../../packages/contracts/ui';
 import '../../../packages/design-tokens/base.css';
 import './mobile.css';
 import { Manage } from './Manage';
@@ -13,47 +19,77 @@ import { BusinessSettings } from './BusinessSettings';
 import { Customers } from './Customers';
 import { History } from './History';
 import { Manufacturing } from './Manufacturing';
+import { Suppliers } from './Suppliers';
 import { Finances } from './Finances';
+import { Delivery } from './Delivery';
+import { CsvImport } from './CsvImport';
+import { addStockEntry,stockEntry,stockHeaders } from '../../../packages/contracts/inventory';
 import { InvoiceSettings } from './MonthlyDocuments';
 import {activity,importantEvent} from '../../../packages/contracts/activity';
-import { printReceipt,Receipt,Register } from '../../desktop/src/Register';
+import { printPage } from '../../../packages/contracts/pdfDelivery';
+import { Receipt,Register } from '../../desktop/src/Register';
 import { Quotes } from '../../desktop/src/Quotes';
 import { BalancePayment } from '../../desktop/src/BalancePayment';
 const navs=[['home','Overview'],['sales','Sales'],['stock','Stock'],['stores','Stores'],['more','Settings']];
 const currentRoute=()=>{const route=location.hash.slice(2);return !route?'home':route==='checkout'?'sales':route==='manage'?'stores':route==='manufacturing'?'stock/manufacturing':route;};
 const go=(route:string)=>{location.hash='/'+route;};
+const nameOrder=new Intl.Collator();
+const byId=(rows:Stock[])=>new Map(rows.map(row=>[row.id,row]));
 const typeFor=(r:string)=>r.split('/')[0];
+function initialBusiness(){
+  const bid=new URLSearchParams(window.location.search).get('workspace')?.trim().toLowerCase();
+  return bid&&/^[a-z0-9_-]{1,80}$/.test(bid)?bid:rememberedBusiness();
+}
 export function Workspace(){
   const locale=useSyncExternalStore(subscribeLanguage,language);
   useEffect(()=>{document.documentElement.lang=locale;},[locale]);
   const user=useAuth();
-  const [bid,setBid]=useState(rememberedBusiness);
+  const [bid,setBid]=useState(initialBusiness);
   const {session,error}=useSession(user,bid,false);
   if(user===undefined)return <SessionWait error=""/>;
-  if(!user)return <SignIn kind={tr("Gift shop workspace")} onTenant={setBid}/>;
-  if(!session)return <SessionWait error={error}/>;
-  if(session.member.role==='cashier')return <Register key={user.uid+':'+bid+':'+session.member.register+':'+(session.member.store??'main')} session={session}/>;
+  if(!user)return <SignIn kind={tr("Gift shop workspace")} initialBusiness={bid} onTenant={setBid}/>;
+  if(!session)return <SessionWait key={bid} error={error} businessId={bid} onTenant={setBid}/>;
+  if(session.member.role==='cashier'&&session.member.job!=='manager'){
+    const store=session.member.store??'main';
+    return <Register key={user.uid+':'+bid+':'+session.member.register+':'+store} session={session}
+      delivery={canDo(session.member,'delivery')?<Delivery session={session} locations={[{id:store,name:session.business.storeName}]}/>:undefined}
+      renderManufacturing={(products,online,name)=><Manufacturing session={session} stores={[{id:store,name}]} products={products} online={online} initialStore={store}/>}/>;
+  }
   return <Owner key={user.uid+':'+bid} session={session}/>;
 }
 function Owner({session}:{session:Session}){
   const {business:b,bid,user}=session;
-  const navigation=[...navs.slice(0,3),...(b.advanced?[['customers','Customers'],['quotes','Devis'],['finances','Finances']]:[]),['history','History'],...navs.slice(3)];
+  const isOwner=session.member.role==='owner';
+  const memberStore=session.member.store??'main';
+  const manufacturingEnabled=!!(b.advanced&&b.manufacturing);
+  const navigation=isOwner?[...navs.slice(0,2),['delivery','Delivery'],navs[2],...(manufacturingEnabled?[['manufacturing','Manufacturing']]:[]),
+    ...(b.advanced?[['customers','Customers'],['quotes','Devis'],['finances','Finances']]:[]),['history','History'],
+    ['stores','Stores'],['workers','Workers'],['more','Settings']]:
+    [...navs.slice(0,2),...(canDo(session.member,'delivery')?[['delivery','Delivery']]:[]),navs[2],
+      ...(manufacturingEnabled?[['manufacturing','Manufacturing']]:[]),
+      ...(b.advanced&&canDo(session.member,'customers')?[['customers','Customers']]:[]),
+      ...(b.advanced&&canDo(session.member,'quotes')?[['quotes','Devis']]:[]),['history','History'],['more','Settings']];
   const {feed,online,loading,error}=useFeed(session);
+  const templates=useBillTemplates(bid);
+  const [billSize,setBillSize]=useBillFormat(session);
+  const receiptTemplate=templates[billSize];
+  const canManageBill=isOwner||session.member.job==='manager';
   const [route,setRoute]=useState(currentRoute);
   const [receiptBack,setReceiptBack]=useState('home');
   const [receiptVersion,setReceiptVersion]=useState<{sale:string;version?:string}>();
   const [screen,id]=route.split('/');
-  const manufacturingRoute=route==='stock/manufacturing';
+  const manufacturingRoute=route==='stock/manufacturing'||route.startsWith('stock/manufacturing/');
   const [seen,setSeen]=useState<Set<string>>(()=>new Set());
   const [tab,setTab]=useState('All');
   const [search,setSearch]=useState('');
   const [inventoryState,setInventoryState]=useState('active');
-  const [storeId,setStoreId]=useState('main');
-  const [registerStore,setRegisterStore]=useState('main');
+  const [storeId,setStoreId]=useState(isOwner?'main':memberStore);
+  const [registerStore,setRegisterStore]=useState(isOwner?'main':memberStore);
   const [storeStocks,setStoreStocks]=useState<{store:string;rows:Stock[]}>();
   const [stockError,setStockError]=useState('');
-  const locations=[{id:'main',name:b.storeName},...feed.stores];
-  const selectedStore=screen==='stores'&&id?locations.find(store=>store.id===id):undefined;
+  const homeStoreName=memberStore==='main'?b.storeName:feed.stores.find(store=>store.id===memberStore)?.name??memberStore;
+  const locations=isOwner?[{id:'main',name:b.storeName},...feed.stores]:[{id:memberStore,name:homeStoreName}];
+  const selectedStore=isOwner&&screen==='stores'&&id?locations.find(store=>store.id===id):undefined;
   const dashboardStoreId=selectedStore?.id;
   const showDashboard=route==='home'||!!selectedStore;
   const inventoryStore=dashboardStoreId??storeId;
@@ -72,7 +108,7 @@ function Owner({session}:{session:Session}){
   const [now,setNow]=useState(Date.now());
   useEffect(()=>{
     const change=()=>{setRoute(currentRoute());window.scrollTo(0,0);};
-    const ticker=setInterval(()=>setNow(Date.now()),1000);
+    const ticker=setInterval(()=>setNow(Date.now()),60_000);
     window.addEventListener('hashchange',change);
     return ()=>{clearInterval(ticker);window.removeEventListener('hashchange',change);};
   },[]);
@@ -96,7 +132,8 @@ function Owner({session}:{session:Session}){
   const paymentFeed=Object.values({...Object.fromEntries(feed.payments.map(p=>[p.id,p])),...directPayments});
   const received=(s:Sale)=>paidAmount(s,paymentFeed);
   const dashboardStocks=!dashboardStoreId||dashboardStoreId==='main'?feed.stocks:storeStocks?.store===dashboardStoreId?storeStocks.rows:[];
-  const low=feed.products.filter(p=>{const s=dashboardStocks.find(row=>row.id===p.id);return p.active&&s&&s.quantity<=s.threshold;});
+  const dashboardStock=byId(dashboardStocks),inventoryStock=byId(inventory);
+  const low=feed.products.filter(p=>{const s=dashboardStock.get(p.id);return p.active&&s&&s.quantity<=s.threshold;});
   const [dailySales,setDailySales]=useState<{period:string; rows:Sale[]}>();
   const [dailyPayments,setDailyPayments]=useState<{period:string; rows:Payment[]}>();
   const [reportDate,setReportDate]=useState('');
@@ -121,8 +158,8 @@ function Owner({session}:{session:Session}){
     // Cover all business time zones before filtering by the exact local date.
     const dayMs=24*60*60*1000;
     const first=Timestamp.fromMillis(midnight-dayMs),last=Timestamp.fromMillis(end.getTime()+dayMs);
-    const salesQuery=query(collection(db,'businesses',bid,'sales'),where('createdAt','>=',first),where('createdAt','<',last));
-    const paymentsQuery=query(collection(db,'businesses',bid,'payments'),where('createdAt','>=',first),where('createdAt','<',last));
+    const within=(group:string)=>query(collection(db,'businesses',bid,group),...ownRecords(session),where('createdAt','>=',first),where('createdAt','<',last),orderBy('createdAt','desc'));
+    const salesQuery=within('sales'),paymentsQuery=within('payments');
     const stopSales=onSnapshot(salesQuery,{includeMetadataChanges:true},snapshot=>{
       if(!snapshot.metadata.fromCache)setDailySales({period,rows:snapshot.docs.filter(d=>!d.metadata.hasPendingWrites).map(d=>({...d.data(),id:d.id} as Sale))});
     },()=>setDailySales(undefined));
@@ -173,7 +210,7 @@ function Owner({session}:{session:Session}){
       ...(!mute?[{id:'s'+s.id,title:'Sale '+refLabel(s.id),sub:s.name,kind:'Sales',when:s.createdAt,target:'sale/'+s.id}]:[]),
       ...saleLines(s).filter(line=>line.low&&b.alertStock!==false).map(line=>({id:'l'+s.id+line.product,title:'Low stock',sub:line.name+' · '+storeName(s.store),kind:'Stock',when:s.createdAt,target:'stock/'+line.product,store:s.store??'main'}))
     ]),
-    ...feed.stockCounts.filter(c=>c.low&&b.alertStock!==false).map(c=>({id:'c'+c.id,title:'Low stock after count',sub:feed.products.find(p=>p.id===c.product)?.name??c.product,kind:'Stock',when:c.createdAt,target:'stock/'+c.product,store:c.store??'main'})),
+    ...feed.stockCounts.filter(c=>c.low&&b.alertStock!==false&&(isOwner||(c.store??'main')===memberStore)).map(c=>({id:'c'+c.id,title:'Low stock after count',sub:feed.products.find(p=>p.id===c.product)?.name??c.product,kind:'Stock',when:c.createdAt,target:'stock/'+c.product,store:c.store??'main'})),
     ...debtAlerts.filter(row=>row.createdAt.toMillis()<=now-10*86400000).map(row=>({
       id:'overdue-'+row.id,title:'Overdue customer balance',sub:tr("Receipt")+' '+refLabel(row.id),
       kind:'Payments',when:Timestamp.fromMillis(row.createdAt.toMillis()+10*86400000),target:'sale/'+row.id
@@ -190,77 +227,92 @@ function Owner({session}:{session:Session}){
   useStockAlerts(events.filter(e=>e.kind==='Stock'),online,session);
   const openEvent=(e:typeof events[number])=>{
     setSeen(old=>new Set([...old,e.id]));
-    if('store' in e&&typeof e.store==='string')setStoreId(e.store);
+    if(isOwner&&'store' in e&&typeof e.store==='string')setStoreId(e.store);
     if(e.target==='home'){setMonthly(false);setReportDate(yesterday);}
     setReceiptBack(route);go(e.target);
   };
-  const listing=(list:Product[],stocks=feed.stocks)=>list.length?<div className="lines stock-picker">{[...list].sort((a,b)=>a.name.localeCompare(b.name)).map(p=>{
-    const s=stocks.find(stock=>stock.id===p.id);
-    return <button key={p.id} className="list-button" onClick={()=>{if(showDashboard)setStoreId(dashboardStoreId??'main');go('stock/'+p.id);}}><span><strong>{p.name}</strong><br/><small>{[p.category,p.barcode].filter(Boolean).join(' · ')}</small></span>
-      <span className={'end '+(s&&s.quantity<=s.threshold?'warn':'')}><strong>{s?s.quantity+' '+tr('On hand').toLowerCase():'—'}</strong><br/><small>{tr(!p.active?'Archived':!s?'No stock record':s.quantity===0?'Out':s.quantity<=s.threshold?'Low stock':'In stock')}</small></span></button>;
+  const [suppliers,setSuppliers]=useState<Map<string,string>>();
+  useEffect(()=>{
+    setSuppliers(undefined);
+    if(route!=='stock')return;
+    return onSnapshot(collection(db,'businesses',bid,'productPrivate'),snapshot=>{
+      setSuppliers(new Map(snapshot.docs.map(d=>[d.id,d.data().supplier])));
+    });
+  },[bid,route]);
+  const listing=(list:Product[],stocks=byId(feed.stocks))=>list.length?<div className="lines stock-picker">{[...list].sort((a,b)=>nameOrder.compare(a.name,b.name)).map(p=>{
+    const s=stocks.get(p.id);
+    const issue=!p.name||!p.price?'incomplete':suppliers&&!suppliers.get(p.id)?.trim()?'unsourced':'';
+    return <button key={p.id} className={'list-button stock-row '+issue} onClick={()=>{if(showDashboard)setStoreId(dashboardStoreId??'main');go('stock/'+p.id);}}><ItemImage className="stock-thumb" src={p.image} alt={p.name}/><span className="stock-main"><strong>{p.name||tr('Missing name')}</strong>{issue&&<small className="stock-issue">{tr(issue==='incomplete'?'Needs name or price · unavailable in Sales':'Missing supplier')}</small>}<br/><small>{[p.category,p.barcode].filter(Boolean).join(' · ')}</small></span>
+      <span className="stock-ref-col"><small>{tr('Reference')}</small><strong>{productReference(p)||'—'}</strong></span>
+      <span className={'end '+(s&&s.quantity<=s.threshold?'warn':'')}><strong>{s?s.quantity+' '+tr('On hand').toLowerCase():'—'}</strong><br/><small>{tr(!p.name||!p.price?'Incomplete':!p.active?'Archived':!s?'No stock record':s.quantity===0?'Out':s.quantity<=s.threshold?'Low stock':'In stock')}</small></span></button>;
   })}</div>:<p className="empty">{tr("No products to show.")}</p>;
   const sales=(list:Sale[])=>list.length?<div className="lines">{list.map(s=><button key={s.id} className="list-button" onClick={()=>{setReceiptBack(route);go('sale/'+s.id);}}><span><strong>{s.name}</strong><br/><small>{refLabel(s.id)} · {tr(received(s)>=s.total?"Paid":received(s)>0?"Partially paid":"Unpaid")}</small></span><strong>{money(s.total,b)}</strong></button>)}</div>:<p className="empty">{tr("No sales to show.")}</p>;
-  return <div className="phone owner-workspace"><header className="row between"><div><Logo/><div className="quiet">{b.name} · {b.storeName}</div></div><div className="row">
+  const activeSection=manufacturingRoute?'manufacturing':['staff','suppliers'].includes(screen)?'workers':typeFor(route);
+  const links=navigation.map(([key,label])=><button key={key} aria-current={(activeSection===key||(key==='stock'&&screen==='edit')||(key==='more'&&screen==='accounting')||(key==='stores'&&screen==='staff'))?'page':undefined} onClick={()=>go(key==='manufacturing'?'stock/manufacturing':key)}><Icon name={key==='quotes'?'quote':key}/>{tr(label)}</button>);
+  return <div className={'phone owner-workspace'+('OrdoPhone' in window?' native-phone':'')}><header className="row between"><div className="row"><MobileMenu>{links}</MobileMenu><div><Logo/><div className="quiet">{b.name} · {b.storeName}</div></div></div><div className="row">
     <Connectivity online={online} loading={loading}/><button className="icon-only" aria-label={'Inbox, '+events.filter(e=>!seen.has(e.id)).length+' unread'} onClick={()=>go('inbox')}><Icon name="inbox"/>{events.filter(e=>!seen.has(e.id)).length||''}</button>
   </div></header><main>
     {error&&<p role="alert" className="error">{error}</p>}
     {!online&&!loading&&<p className="quiet" role="status">{tr("Showing last available data. Changes require a connection.")}</p>}
-    {id&&!manufacturingRoute&&<button className="flat row" onClick={()=>go(screen==='sale'?receiptBack:screen==='edit'?'stock/'+id:screen==='staff'?'stores':screen)}><Icon name="back"/> {tr("Back")}</button>}
-    {route==='sales'&&<div className="stack">
-      <label className="store-picker">{tr("Selling at")}<select value={registerStore} onChange={e=>setRegisterStore(e.target.value)}>{locations.map(store=><option key={store.id} value={store.id}>{store.name}</option>)}</select></label>
-      <Register embedded key={registerStore} session={{...session,member:{...session.member,store:registerStore}}}/>
-    </div>}
+    {id&&!manufacturingRoute&&<button className="flat row" onClick={()=>go(screen==='sale'?receiptBack:screen==='edit'?'stock/'+id:screen==='staff'?'workers':screen)}><Icon name="back"/> {tr("Back")}</button>}
+    {route==='sales'&&<Register embedded key={registerStore} session={{...session,member:{...session.member,store:registerStore}}}
+      storePicker={<label className="store-picker">{tr("Selling at")}<select value={registerStore} onChange={e=>setRegisterStore(e.target.value)}>{locations.map(store=><option key={store.id} value={store.id}>{store.name}</option>)}</select></label>}/>}
     {showDashboard&&<Dashboard business={b} stores={locations} selectedStore={selectedStore} sales={scopedDaily}
       collected={dashboardStoreId?scopedCash?.key===reportKey?scopedCash.amount:undefined:collected}
       profit={profit?.key===reportKey?profit:undefined} date={selectedDate} today={today} yesterday={yesterday} onDate={setReportDate} monthly={monthly} onMonthly={setMonthly}
-      stock={stockError?<p role="alert">{tr(stockError)}</p>:listing(low.slice(0,5),dashboardStocks)}
+      stock={stockError?<p role="alert">{tr(stockError)}</p>:listing(low.slice(0,5),dashboardStock)}
       recent={sales([...(scopedDaily??[])].sort((a,b)=>b.createdAt.toMillis()-a.createdAt.toMillis()).slice(0,8))} alerts={<StockAlertSettings askOnly/>}/>}
     {screen==='stock'&&id!=='new'&&<label className="store-picker">{tr("Stock at")}<select value={storeId} onChange={selectStore}>{locations.map(store=><option key={store.id} value={store.id}>{store.name}</option>)}</select></label>}
     {screen==='stock'&&stockError&&<p className="error" role="alert">{stockError}</p>}
     {route==='stock'&&<div className="module-heading stock-heading"><h1>{tr("Stock")}</h1>
-      <button className="primary module-inline" onClick={()=>go('stock/new')}><Icon name="plus"/> {tr("Add item")}</button></div>}
-    {(route==='stock'||manufacturingRoute)&&b.advanced&&b.manufacturing&&<div className="stock-sections" role="navigation" aria-label={tr("Stock sections")}>
-      <a href="#/stock" aria-current={route==='stock'?'page':undefined}><Icon name="stock"/> {tr("Inventory")}</a>
-      <a href="#/stock/manufacturing" aria-current={manufacturingRoute?'page':undefined}><Icon name="manufacturing"/> {tr("Manufacturing")}</a>
-    </div>}
+      <div className="module-actions"><StockExport products={feed.products} stocks={inventory} bid={bid} exponent={b.exponent} ready={online&&!loading&&stockLocationReady} suppliers={suppliers}/><button onClick={()=>go('stock/import')}>{tr("Batch import")}</button>
+        <button className="primary module-inline" onClick={()=>go('stock/new')}><Icon name="plus"/> {tr("Add item")}</button></div></div>}
+    {route==='stock/import'&&<CsvImport key={storeId} headers={stockHeaders} filename="ordo-stock-template.csv" store={storeId}
+      online={online} parse={cells=>stockEntry(cells,b.exponent)} save={(entry,key)=>addStockEntry(db,bid,user.uid,storeId,entry,key)}
+      help="Missing name or selling price keeps an item out of Sales. Missing supplier shows a warning. Blank costs, TVA, counts and thresholds default to zero."/>}
     {route==='stock'&&<div className="stack">
       <div className="form-fields"><label>{tr("Search by name or barcode")}<input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></label>
       <label>{tr("Availability")}<select value={inventoryState} onChange={e=>setInventoryState(e.target.value)}>
         <option value="active">{tr("Active items")}</option><option value="archived">{tr("Archived items")}</option><option value="low">{tr("Low or out of stock")}</option><option value="all">{tr("All items")}</option>
-      </select></label></div><Scanner onFound={setSearch}/>
+      </select></label></div><Scanner onFound={value=>{setSearch(value);return true;}}/>
       {stockLocationReady?listing(feed.products.filter(p=>{
-        const stock=inventory.find(s=>s.id===p.id);
-        const visible=inventoryState==='all'||(inventoryState==='archived'? !p.active : p.active);
+        const stock=inventoryStock.get(p.id);
+        const visible=inventoryState==='all'||(inventoryState==='archived'? !p.active&&!!p.name&&!!p.price : p.active||!p.name||!p.price);
         return visible&&(inventoryState!=='low'||!stock||stock.quantity<=stock.threshold)&&
-          [p.name,p.sku,p.barcode].some(v=>v.toLowerCase().includes(search.toLowerCase().trim()));
-      }),inventory):<p role="status">{tr("Loading store stock…")}</p>}</div>}
+          [p.name,productReference(p),p.barcode].some(v=>v.toLowerCase().includes(search.toLowerCase().trim()));
+      }),inventoryStock):<p role="status">{tr("Loading store stock…")}</p>}</div>}
     {screen==='stock'&&id&&item&&stockLocationReady&&<div className="stack">
-      <button className="flat edit-item" onClick={()=>go('edit/'+id)}>{tr("Edit item")}</button>
+      <button className="flat edit-item" onClick={()=>go('edit/'+id)}><svg className="edit-item-border" aria-hidden="true"><rect/></svg><span>{tr("Edit item")}</span></button>
       <StockItem key={storeId+':'+id} item={item} stock={inventory.find(stock=>stock.id===id)} store={storeId}
-        session={session} online={online&&!stockError} recent={feed.stockCounts.filter(x=>x.product===id&&(x.store??'main')===storeId)}/>
+        storeName={locations.find(row=>row.id===storeId)?.name} session={session} online={online&&!stockError} recent={feed.stockCounts.filter(x=>x.product===id&&(x.store??'main')===storeId)}/>
     </div>}
     {screen==='edit'&&item&&<Manage key={item.id} session={session} stores={feed.stores} products={feed.products} mode="item" item={item} online={online}/>}
     {route==='stock/new'&&<Manage session={session} stores={feed.stores} products={feed.products} mode="item" initialStore={storeId} online={online}/>}
-    {manufacturingRoute&&(b.advanced&&b.manufacturing
-      ?<Manufacturing session={session} stores={locations} products={feed.products} online={online} initialStore={storeId}/>
+    {manufacturingRoute&&(manufacturingEnabled
+      ?<Manufacturing key={route} session={session} stores={locations} products={feed.products} online={online} initialStore={route.split('/')[2]??storeId}/>
       :<p className="empty">{tr("Enable Advanced mode and Manufacturing in Settings.")}</p>)}
-    {(route==='stores'||screen==='staff')&&<Manage key={route} session={session} stores={feed.stores} products={feed.products} mode="manage" staffId={screen==='staff'?id:undefined}
+    {isOwner&&(route==='stores'||route==='workers'||screen==='staff')&&<Manage key={route} session={session} stores={feed.stores} products={feed.products} mode={route==='stores'?'manage':'staff'} staffId={screen==='staff'?id:undefined}
       onStore={store=>go('stores/'+store)} onStaff={cashier=>go('staff/'+cashier)} online={online}/>}
-    {route==='accounting'&&<Accounting business={b} sales={daily} date={selectedDate} today={today}
+    {isOwner&&route==='suppliers'&&<Suppliers session={session} online={online}/>}
+    {route==='delivery'&&<Delivery session={session} locations={locations} sales={feed.sales} onReceipt={receipt=>{setReceiptBack(route);go('sale/'+receipt);}}/>}
+    {isOwner&&route==='accounting'&&<Accounting business={b} sales={daily} date={selectedDate} today={today}
       monthly={monthly} onDate={setReportDate} onMonthly={setMonthly}/>}
     {screen==='customers'&&(b.advanced?<Customers key={route} initialCustomer={id} session={session} stores={locations} online={online} onReceipt={(sale,customer)=>{setReceiptBack('customers/'+customer);go('sale/'+sale);}}/>:
       <p className="empty">{tr("Enable Advanced mode to view customers.")}</p>)}
-    {route==='quotes'&&b.advanced&&<Quotes session={session}/>}
-    {screen==='finances'&&b.advanced&&<Finances key={route} session={session} stores={locations} online={online}
+    {route==='quotes'&&b.advanced&&<Quotes session={session} online={online} onReceipt={sale=>{setReceiptBack('quotes');go('sale/'+sale.id);}}/>}
+    {isOwner&&screen==='finances'&&b.advanced&&<Finances key={route} session={session} stores={locations} online={online}
       defaultScope={id==='overdue'?'overdue':'receivables'} onCustomer={customer=>go('customers/'+customer)}
       onReceipt={sale=>{setReceiptBack(route);go('sale/'+sale);}}/>}
+    {route==='bill-studio'&&<BillStudio session={session} online={online}/>}
+    {route==='barcode-studio'&&<BarcodeStudio session={session} online={online}/>}
     {route==='history'&&<History session={session} stores={locations} products={feed.products}
       openReceipt={sale=>{setReceiptBack('history');go('sale/'+sale);}}/>}
     {screen==='sale'&&id&&receipt&&<div className="panel overview-card stack">
-      <Receipt sale={receipt} amountPaid={receiptPaid} revision={revision} session={session} storeName={storeName(receipt.store)}/>
+      <Receipt sale={receipt} amountPaid={receiptPaid} revision={revision} session={session} storeName={storeName(receipt.store)} size={billSize} template={receiptTemplate}/>
       {receiptTask.message&&<p className="error" role="alert">{tr(receiptTask.message)}</p>}
-      <div className="row wrap">
-        <button onClick={printReceipt}>{tr("Print receipt")}</button>
+      <div className="print-receipt-controls">
+        <BillFormatSelect size={billSize} onChange={setBillSize}/>
+        <button onClick={printPage}>{tr("Print receipt")}</button>
         {!b.advanced&&!versions.length&&received(receipt)<receipt.total&&<button className="primary" disabled={!online||receiptTask.busy} onClick={()=>{
           if(window.confirm(tr("Record cash payment")+' '+money(receipt.total-received(receipt),b)+'?'))
             void receiptTask.run(()=>collectCash(db,bid,receipt,user.uid));
@@ -268,26 +320,32 @@ function Owner({session}:{session:Session}){
       </div>
       {(b.advanced||versions.length>0)&&<BalancePayment key={receipt.id} session={session} sale={receipt} paid={received(receipt)} online={online}
         versions={versions} selected={chosenVersion} onSelect={version=>setReceiptVersion({sale:receipt.id,version})}/>}
-      <div className="receipt"><Receipt sale={receipt} amountPaid={receiptPaid} revision={revision} session={session} storeName={storeName(receipt.store)}/></div>
+      <div className="receipt"><Receipt sale={receipt} amountPaid={receiptPaid} revision={revision} session={session} storeName={storeName(receipt.store)} size={billSize} template={receiptTemplate}/></div>
     </div>}
     {route==='inbox'&&<div className="stack"><h1>{tr("Inbox")}</h1><div className="filters">{['All','Stock','Sales','Payments'].map(t=><button key={t} className={t===tab?'selected':''} aria-pressed={t===tab} onClick={()=>setTab(t)}>{tr(t)}</button>)}</div>
       <div className="lines">{events.filter(e=>tab==='All'||tab===e.kind).map(e=><button key={e.id} className="list-button" onClick={()=>openEvent(e)}><span><strong>{tr(e.title)}</strong><br/><small>{e.sub}</small></span><span className="end event-time">{time(e.when,b)}{!seen.has(e.id)&&<><br/><span className="ok">{tr("Unread")}</span></>}</span></button>)}</div>
       {!events.some(e=>tab==='All'||tab===e.kind)&&<p className="empty">{tr("No activity in this view.")}</p>}</div>}
-    {route==='more'&&<div className="stack"><h1>{tr("Settings")}</h1>
-      <label>{tr("Language")}<select value={language()} onChange={e=>setLanguage(e.target.value==='fr'?'fr':'en')}>
+    {route==='more'&&<div className="module-page settings-page"><div className="module-heading"><h1>{tr("Settings")}</h1></div>
+      <section className="panel module-card"><label>{tr("Language")}<select value={language()} onChange={e=>setLanguage(e.target.value==='fr'?'fr':'en')}>
         <option value="en">English</option><option value="fr">Français</option>
-      </select></label><BusinessSettings session={session} online={online} notifications={<>
+      </select></label></section>{isOwner&&<BusinessSettings session={session} online={online} notifications={<>
         <button type="button" role="switch" aria-label={tr("Sales in inbox")} aria-checked={!mute} onClick={()=>setMute(!mute)}>{mute?tr("Show sales in inbox"):tr("Mute sales in inbox")}</button>
         <StockAlertSettings session={session}/><AndroidAlerts session={session}/>
-      </>}/><section className="section"><h2>{tr("Business")}</h2><dl className="detail"><dt>{tr("Store")}</dt><dd>{b.storeName}</dd><dt>{tr("Currency")}</dt><dd>{b.currency}</dd><dt>{tr("Timezone")}</dt><dd>{b.timezone}</dd><dt>{tr("Role")}</dt><dd>{tr("Owner")}</dd><dt>{tr("Account")}</dt><dd>{user.email}</dd></dl></section>
-      {b.advanced&&<InvoiceSettings session={session} online={online}/>}
-      <button onClick={()=>go('accounting')}>{tr("Sales accounting")}</button><button onClick={()=>{
+      </>}/>}<section className="panel module-card"><h2>{tr("Business")}</h2><dl className="detail"><dt>{tr("Store")}</dt><dd>{b.storeName}</dd><dt>{tr("Currency")}</dt><dd>{b.currency}</dd><dt>{tr("Timezone")}</dt><dd>{b.timezone}</dd><dt>{tr("Role")}</dt><dd>{tr(isOwner?"Owner":"Manager")}</dd><dt>{tr("Account")}</dt><dd>{user.email}</dd></dl></section>
+      {canManageBill&&<section className="panel module-card"><div className="module-card-heading"><Icon name="quote"/><h2>{tr("Bill creation studio")}</h2></div>
+        <p className="quiet">{tr("Customize the printed bill layout, theme and elements for Small, Medium and Large formats.")}</p>
+        <div className="module-actions"><button type="button" className="primary" onClick={()=>go('bill-studio')}>{tr("Open bill studio")}</button></div></section>}
+      {canManageBill&&<section className="panel module-card"><div className="module-card-heading"><Icon name="barcode"/><h2>{tr("Barcode creation studio")}</h2></div>
+        <p className="quiet">{tr("Customize the printed barcode label layout, size, theme and elements. The default label is 40 mm × 30 mm and applies to every item.")}</p>
+        <div className="module-actions"><button type="button" className="primary" onClick={()=>go('barcode-studio')}>{tr("Open barcode studio")}</button></div></section>}
+      {isOwner&&b.advanced&&<InvoiceSettings session={session} online={online}/>}
+      <div className="module-actions">{isOwner&&<button onClick={()=>go('accounting')}>{tr("Sales accounting")}</button>}<button onClick={()=>{
         go('home');void Promise.allSettled([removeBackgroundAlerts(session),removeAndroidAlerts(session)]).finally(()=>signOut(auth));
-      }}>{tr("Sign out")}</button></div>}
+      }}>{tr("Sign out")}</button></div></div>}
     {id&&!item&&!receipt&&!selectedStore&&!['staff','customers','finances'].includes(screen)&&route!=='stock/new'&&!manufacturingRoute&&<p className="empty">{loading?'Loading details…':'This record is outside the current activity window or unavailable.'}</p>}
-  </main><nav aria-label={tr("Workspace")} className={'advanced-navigation'+(b.advanced?' with-customers':'')}>{navigation.map(([key,label])=><button key={key} aria-current={(typeFor(route)===key||(key==='stock'&&screen==='edit')||(key==='more'&&screen==='accounting')||(key==='stores'&&screen==='staff'))?'page':undefined} onClick={()=>go(key)}><Icon name={key==='quotes'?'quote':key}/>{tr(label)}</button>)}</nav></div>;
+  </main><nav aria-label={tr("Workspace")} className="desktop-nav">{links}</nav></div>;
 }
-function StockItem({item,stock,store,session,online,recent}:{item:Product;stock?:Stock;store:string;session:Session;online:boolean;recent:ReturnType<typeof useFeed>['feed']['stockCounts']}){
+function StockItem({item,stock,store,storeName,session,online,recent}:{item:Product;stock?:Stock;store:string;storeName?:string;session:Session;online:boolean;recent:ReturnType<typeof useFeed>['feed']['stockCounts']}){
   const [base,setBase]=useState<Stock>(),[quantity,setQuantity]=useState(''),[threshold,setThreshold]=useState(''),[reason,setReason]=useState(''),[notice,setNotice]=useState('');
   const [costInput,setCostInput]=useState('');
   const [currentCost,setCurrentCost]=useState<{id:string;value:number}>();
@@ -316,15 +374,15 @@ function StockItem({item,stock,store,session,online,recent}:{item:Product;stock?
     });
     setNotice(item.active?'Item archived.':'Item restored.');
   }
-  return <div className="stack"><h1>{item.name}</h1><p className="quiet">{[item.barcode,item.category,item.active?'Active':'Archived'].filter(Boolean).join(' · ')}</p>
-    <dl className="detail"><dt>{tr("On hand")}</dt><dd>{stock?stock.quantity+' '+item.unit:tr('No stock record')}</dd><dt>{tr("Low-stock threshold")}</dt><dd>{stock?.threshold??'—'}</dd><dt>{tr("Selling price")}</dt><dd>{money(item.price,session.business)}</dd><dt>{tr("Purchase price per unit")}</dt><dd>{unitCost===undefined?tr('Not recorded'):money(unitCost,session.business)}</dd></dl>
+  return <div className="stack"><div className="stock-detail-head"><ItemImage className="item-detail-image" src={item.image} alt={item.name}/><div><h1>{item.name||tr('Missing name')}</h1>{item.barcode&&<BarcodeField initial={item.barcode} key={item.barcode} preview bid={session.bid} business={session.business} storeName={storeName} itemName={item.name} priceLabel={money(item.price,session.business)} reference={productReference(item)}/>}</div></div><p className="quiet">{[item.barcode,item.category,!item.name||!item.price?tr('Incomplete'):item.active?'Active':'Archived'].filter(Boolean).join(' · ')}</p>
+    <dl className="detail"><dt>{tr("Reference")}</dt><dd>{productReference(item)||'—'}</dd><dt>{tr("On hand")}</dt><dd>{stock?stock.quantity+' '+item.unit:tr('No stock record')}</dd><dt>{tr("Low-stock threshold")}</dt><dd>{stock?.threshold??'—'}</dd><dt>{tr("Selling price")}</dt><dd>{money(item.price,session.business)}</dd><dt>{tr("Purchase price per unit")}</dt><dd>{unitCost===undefined?tr('Not recorded'):money(unitCost,session.business)}</dd></dl>
     {notice&&<p role="status" className="ok">{notice}</p>}
     {task.message&&!base&&<p className="error" role="alert">{tr(task.message)}</p>}
     {!base?<div className="row wrap"><button className="primary" disabled={!online||task.busy} onClick={()=>{
       setBase(stock??{id:item.id,version:0,quantity:0,threshold:2});setQuantity(String(stock?.quantity??0));setThreshold(String(stock?.threshold??2));
       setCostInput('');setReason('');setNotice('');task.clear();movement.current=crypto.randomUUID();
     }}>{stock?tr("Adjust stock"):tr("Set opening stock")}</button>
-      <button disabled={!online||task.busy} onClick={()=>void task.run(toggleArchive)}>{item.active?tr("Archive item"):tr("Restore item")}</button></div>:
+      <button disabled={!online||task.busy||!item.name||!item.price} onClick={()=>void task.run(toggleArchive)}>{item.active?tr("Archive item"):tr("Restore item")}</button></div>:
     <form className="panel count stack" onSubmit={e=>{e.preventDefault();void task.run(async()=>{
       await countStock(db,session.bid,session.user.uid,base,Number(quantity),reason,movement.current,store,Number(threshold),parseUnitCost(costInput,session.business.exponent));
       setBase(undefined);setNotice('Stock saved.');
@@ -442,33 +500,4 @@ function useStockAlerts(events:{id:string;when:{toMillis:()=>number}}[],online:b
         registration?.showNotification('Stock needs attention',{body:'Open ORDO to view the stock alert.',tag:'ordo-stock-'+session.bid,data:{url:'/#/inbox'}})
     ).catch(()=>{});
   },[events,online,session.bid]);
-}
-type Detector = {detect:(image:HTMLVideoElement)=>Promise<{rawValue:string}[]>};
-function Scanner({onFound}:{onFound:(code:string)=>void}){
-  const DetectorClass=(window as Window & {BarcodeDetector?:new()=>Detector}).BarcodeDetector;
-  const video=useRef<HTMLVideoElement>(null);
-  const [active,setActive]=useState(false),[error,setError]=useState('');
-  useEffect(()=>{
-    if(!active||!DetectorClass)return;
-    const detector=new DetectorClass();
-    let stream:MediaStream|undefined,done=false,frame=0;
-    async function scan(){
-      if(done||!video.current)return;
-      try{
-        if(video.current.readyState>=2){
-          const values=await detector.detect(video.current);
-          if(values[0]&&!done){onFound(values[0].rawValue);setActive(false);return;}
-        }
-        if(!done)frame=window.setTimeout(()=>void scan(),120);
-      }catch{if(!done){setError('Scan failed. Enter the barcode manually.');setActive(false);}}
-    }
-    navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false}).then(s=>{
-      if(done){s.getTracks().forEach(t=>t.stop());return;}
-      stream=s;
-      if(video.current){video.current.srcObject=s;void scan();}
-    }).catch(()=>{if(!done){setError('Camera unavailable. Enter the barcode manually.');setActive(false);}});
-    return()=>{done=true;clearTimeout(frame);stream?.getTracks().forEach(t=>t.stop());};
-  },[active,DetectorClass,onFound]);
-  if(!DetectorClass||!navigator.mediaDevices?.getUserMedia)return <p className="quiet">{tr("Enter the barcode manually on this browser.")}</p>;
-  return <div className="stack"><button className="row" onClick={()=>{setError('');setActive(!active);}}><Icon name="barcode"/>{active?tr("Close scanner"):tr("Scan barcode")}</button>{active&&<video ref={video} autoPlay muted playsInline/>}{error&&<p role="alert" className="error">{error}</p>}</div>;
 }

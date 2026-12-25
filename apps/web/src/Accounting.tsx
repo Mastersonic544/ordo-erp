@@ -1,12 +1,12 @@
 import { language,tr } from '../../../packages/contracts/language';
-import { money,saleLines,type Business,type Sale } from '../../../packages/contracts/model';
+import { discountedLineTotal,money,saleLines,type Business,type Sale } from '../../../packages/contracts/model';
 
 export function Accounting({business,sales,date,today,monthly,onDate,onMonthly}:{
   business:Business; sales?:Sale[]; date:string; today:string; monthly:boolean;
   onDate:(date:string)=>void; onMonthly:(monthly:boolean)=>void;
 }) {
   const lines=(sales??[]).flatMap(sale=>saleLines(sale).map((line,index)=>({
-    sale,line,index,gross:line.price*line.quantity,
+    sale,line,index,gross:discountedLineTotal(line),
   })));
   const recorded=lines.filter(row=>row.line.vatAmount!==undefined);
   const knownGross=recorded.reduce((sum,row)=>sum+row.gross,0);

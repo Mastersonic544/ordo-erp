@@ -26,6 +26,13 @@ service cloud.firestore {
         let m=member();
         return m.active == true && (m.role == 'owner' || (m.role=='cashier' && task in m.get('tasks',['sales','customers','quotes'])));
       }
+      function manager() {
+        let m=member();
+        return m.active == true && m.role == 'cashier' && m.get('job','cashier') == 'manager';
+      }
+      function canManageCatalog() {
+        return owner() || manager();
+      }
       function atStore(store) {
         let m=member();
         return m.active == true && (m.role == 'owner' || (m.role=='cashier' && m.get('store','main')==store));
@@ -50,7 +57,8 @@ service cloud.firestore {
         return !exists(doc) && existsAfter(doc);
       }
       function notificationMonitor() {
-        return request.auth != null && exists(/databases/$(db)/documents/notificationMonitors/$(request.auth.uid));
+        return request.auth != null
+          && get(/databases/$(db)/documents/notificationMonitors/$(request.auth.uid)).data.get('business','atlas') == bid;
       }
       allow get: if active();
       allow update: if owner()
@@ -69,14 +77,15 @@ service cloud.firestore {
         allow list: if owner();
         allow create, update: if owner() && id(uid)
           && (resource == null || resource.data.role == 'cashier')
-          && request.resource.data.keys().hasOnly(['role','active','register','store','email','name','tasks'])
+          && request.resource.data.keys().hasOnly(['role','active','register','store','email','name','tasks','job'])
           && request.resource.data.role == 'cashier' && request.resource.data.active is bool
+          && request.resource.data.get('job','cashier') in ['cashier','manager','manufacturer','delivery']
           && id(request.resource.data.register) && id(request.resource.data.store)
           && request.resource.data.email is string && request.resource.data.email.size() <= 254
           && request.resource.data.get('name','') is string && request.resource.data.get('name','').size() <= 100
           && request.resource.data.get('tasks',[]) is list
-          && request.resource.data.get('tasks',[]).hasOnly(['sales','customers','quotes'])
-          && request.resource.data.get('tasks',[]).size() <= 3
+          && request.resource.data.get('tasks',[]).hasOnly(['sales','customers','quotes','manufacturing','delivery'])
+          && request.resource.data.get('tasks',[]).size() <= 5
           && (request.resource.data.store == 'main' || exists(path('stores', request.resource.data.store)));
       }
       match /cashierLoginLocks/{uid} {
@@ -87,7 +96,29 @@ service cloud.firestore {
           && request.resource.data.expiresAt <= request.time + duration.value(45,'s')
           && (resource == null || resource.data.expiresAt <= request.time);
       }
-      function canUseCustomer(store) { return owner() || (operator() && location() == store); }
+      function canUseCustomer(store) {
+        let m=member();
+        let tasks=m.get('tasks',['sales','customers','quotes']);
+        return m.active==true && (m.role=='owner' || (m.get('store','main')==store && ('sales' in tasks || 'customers' in tasks || 'quotes' in tasks)));
+      }
+      function canReadCatalog() {
+        let m=member();
+        let tasks=m.get('tasks',['sales','customers','quotes']);
+        return m.active == true && (m.role == 'owner' || m.get('job','cashier') == 'manager' ||
+          'sales' in tasks || 'quotes' in tasks || 'manufacturing' in tasks);
+      }
+      function canReadStock(store) {
+        let m=member();
+        let tasks=m.get('tasks',['sales','customers','quotes']);
+        return m.active == true && (m.role == 'owner' ||
+          (m.get('store','main') == store && (m.get('job','cashier') == 'manager' ||
+            'sales' in tasks || 'quotes' in tasks || 'manufacturing' in tasks)));
+      }
+      function canReadSale(sale) {
+        let m=member();
+        return m.active == true && (m.role == 'owner' ||
+          ('sales' in m.get('tasks',['sales','customers','quotes']) && (sale == null || sale.data.actor == request.auth.uid)));
+      }
       function customerName(name) {
         return name is string && name.size() >= 1 && name.size() <= 120 && name.matches('^[^/ ](.*[^/ ])?$')
           && !name.matches('.*/.*') && !(name in ['.','..']);
@@ -95,14 +126,19 @@ service cloud.firestore {
       function customerReservation(name) { return path('customerNameKeys',name.lower()); }
       match /activity/{aid} {
         allow get, list: if owner();
-        allow create: if (owner() || (hasTask('customers') && advancedMode()
+        allow create: if (owner() || (manager() && request.resource.data.kind in ['Item added','Item edited','Item archived','Item restored','Opening stock']
+            && atStore(request.resource.data.store))
+          || (hasTask('customers') && advancedMode()
           && request.resource.data.kind == 'Customer added' && canUseCustomer(request.resource.data.store)
-          && newInBatch(customerReservation(request.resource.data.label))))
+          && newInBatch(customerReservation(request.resource.data.label)))
+          || (request.resource.data.kind=='Production completed' && canManufacture(request.resource.data.store)
+            && newInBatch(path('productionRuns',aid)) && getAfter(path('productionRuns',aid)).data.quantity==request.resource.data.change))
           && id(aid) && request.resource.data.keys().hasOnly(['actor','kind','label','store','change','createdAt'])
           && request.resource.data.actor == request.auth.uid && timestamp(request.resource.data.createdAt)
           && request.resource.data.kind in ['Item added','Item edited','Item archived','Item restored','Opening stock','Store added',
              'Cashier added','Cashier details updated','Cashier access disabled','Cashier access restored','Cashier sign-in updated',
-             'Customer added','Customer edited','Business settings updated','Material received','Production completed']
+             'Customer added','Customer edited','Business settings updated','Material received','Production completed',
+             'Supplier added','Supplier edited','Supplier archived','Supplier restored']
           && request.resource.data.label is string && request.resource.data.label.size() <= 254
           && request.resource.data.store is string && request.resource.data.store.size() <= 80
           && request.resource.data.change is int;
@@ -121,6 +157,29 @@ service cloud.firestore {
         return p.keys().hasOnly(['advanced','timezone','alertStock','alertActivity','alertOverdue','alertDigest'])
           && p.advanced==b.advanced && p.timezone==b.timezone && p.alertStock==b.alertStock
           && p.alertActivity==b.alertActivity && p.alertOverdue==b.alertOverdue && p.alertDigest==b.alertDigest;
+      }
+      match /billTemplates/{size} {
+        allow get, list: if active();
+        allow create, update: if canManageCatalog() && size in ['small','medium','large']
+          && request.resource.data.keys().hasOnly(['size','name','json','updatedAt','updatedBy'])
+          && request.resource.data.get('size','') == size
+          && request.resource.data.name is string && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 60
+          && request.resource.data.json is string && request.resource.data.json.size() <= 60000
+          && request.resource.data.updatedBy == request.auth.uid
+          && timestamp(request.resource.data.updatedAt);
+        allow delete: if canManageCatalog() && size in ['small','medium','large'];
+      }
+      match /barcodeTemplates/{tid} {
+        allow get, list: if active();
+        allow create, update: if canManageCatalog() && tid == 'label'
+          && request.resource.data.keys().hasOnly(['name','width','height','json','updatedAt','updatedBy'])
+          && request.resource.data.name is string && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 60
+          && request.resource.data.width is number && request.resource.data.width >= 15 && request.resource.data.width <= 200
+          && request.resource.data.height is number && request.resource.data.height >= 15 && request.resource.data.height <= 200
+          && request.resource.data.json is string && request.resource.data.json.size() <= 60000
+          && request.resource.data.updatedBy == request.auth.uid
+          && timestamp(request.resource.data.updatedAt);
+        allow delete: if canManageCatalog() && tid == 'label';
       }
       match /receivableAlerts/{sid} {
         allow get: if hasTask('sales') && (owner() || get(path('sales',sid)).data.actor==request.auth.uid);
@@ -149,10 +208,16 @@ service cloud.firestore {
         return event.keys().hasOnly(['actor','kind','source','createdAt']) && event.actor == request.auth.uid
           && event.kind in ['sale','stock','activity'] && id(event.source) && notice == event.kind+'_'+event.source
           && timestamp(event.createdAt) && newInBatch(source) && final.actor == event.actor
-          && (event.kind == 'activity' ? owner() && final.kind in ['Item archived','Cashier access disabled'] : final.low == true);
+          && (event.kind == 'activity' ? (owner() || manager()) && final.kind in ['Item archived','Cashier access disabled'] : final.low == true);
+      }
+      function canReadCustomerRecord(customer) {
+        let m=member();
+        let tasks=m.get('tasks',['sales','customers','quotes']);
+        return m.active == true && (m.role == 'owner' ||
+          (m.get('store','main') == customer.data.store && ('sales' in tasks || 'customers' in tasks || 'quotes' in tasks) && advancedMode()));
       }
       match /customers/{cid} {
-        allow get, list: if owner() || (advancedMode() && canUseCustomer(resource.data.store));
+        allow get, list: if canReadCustomerRecord(resource);
         allow create, update: if hasTask('customers') && advancedMode() && id(cid)
           && request.resource.data.keys().hasOnly(['name','store'])
           && customerName(request.resource.data.name) && id(request.resource.data.store)
@@ -183,27 +248,37 @@ service cloud.firestore {
           && (owner() || request.resource.data.get('fiscalId','') == '');
       }
       match /products/{pid} {
-        allow get, list: if active();
-        allow create: if owner() && id(pid) && validProduct()
+        allow get, list: if canReadCatalog();
+        allow create: if canManageCatalog() && id(pid) && validProduct()
           && pid == 'sku_' + request.resource.data.sku
           && (request.resource.data.barcode == '' || newInBatch(path('barcodes', request.resource.data.barcode.lower()))
             && getAfter(path('barcodes', request.resource.data.barcode.lower())).data.product == pid);
-        allow update: if owner() && validProduct()
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','category','price','active','version','vatRateBps']);
+        allow update: if canManageCatalog() && validProduct()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','reference','category','price','active','version','vatRateBps','barcode','image'])
+          && (request.resource.data.barcode.lower() == resource.data.barcode.lower()
+            || ((resource.data.barcode == '' || !existsAfter(path('barcodes',resource.data.barcode.lower())))
+              && (request.resource.data.barcode == '' || (newInBatch(path('barcodes',request.resource.data.barcode.lower()))
+                && getAfter(path('barcodes',request.resource.data.barcode.lower())).data.product == pid))));
       }
       match /barcodes/{barcode} {
-        allow create: if owner() && id(barcode) && request.resource.data.keys().hasOnly(['product'])
-          && id(request.resource.data.product) && newInBatch(path('products', request.resource.data.product))
+        allow get: if canManageCatalog();
+        allow create: if canManageCatalog() && id(barcode) && request.resource.data.keys().hasOnly(['product'])
+          && id(request.resource.data.product) && existsAfter(path('products', request.resource.data.product))
           && getAfter(path('products', request.resource.data.product)).data.barcode.lower() == barcode;
+        allow delete: if canManageCatalog() && resource.data.keys().hasOnly(['product'])
+          && id(resource.data.product) && getAfter(path('products', resource.data.product)).data.barcode.lower() != barcode;
       }
       function validProduct() {
         let p = request.resource.data;
-        return p.keys().hasOnly(['name','sku','barcode','category','unit','price','active','version','vatRateBps'])
-          && p.name is string && p.name.size() >= 1 && p.name.size() <= 120
+        return p.keys().hasOnly(['name','sku','reference','barcode','category','unit','price','active','version','vatRateBps','image'])
+          && p.name is string && p.name.size() <= 120
+          && (!('image' in p) || (p.image is string && p.image.size() <= 500 && (p.image == '' || p.image.matches('https://res.cloudinary.com/.*'))))
+          && (!('reference' in p) || (p.reference is string && p.reference.size() <= 120))
           && p.sku is string && p.sku.size() >= 1 && p.sku.size() <= 80
           && p.barcode is string && p.barcode.size() <= 80
           && p.category is string && p.category.size() <= 80 && (resource == null ? p.unit == 'each' : p.unit == resource.data.unit)
-          && p.price is int && p.price >= 1 && p.price <= 100000000 && p.active is bool
+          && p.price is int && p.price >= 0 && p.price <= 100000000 && p.active is bool
+          && (!p.active || (p.price > 0 && p.name.matches('.*[^ ]+.*')))
           && (!('vatRateBps' in p) || (p.vatRateBps is int && p.vatRateBps >= 0 && p.vatRateBps <= 10000))
           && p.version == (resource == null ? 1 : resource.data.version + 1);
       }
@@ -215,10 +290,11 @@ service cloud.firestore {
           && request.resource.data.name is string && request.resource.data.name.size() >= 1
           && request.resource.data.name.size() <= 100;
         match /stocks/{pid} {
-          allow get, list: if owner() || (operator() && location() == store);
-          allow create: if owner() && exists(path('stores', store)) && validNewStock(pid, store);
+          allow get, list: if canReadStock(store);
+          allow create: if exists(path('stores',store)) && validNewStock(pid,store)
+            && ((canManageCatalog() && atStore(store)) || (request.resource.data.threshold==0 && authorizedProduction(pid,store,request.resource.data.costRef)));
           allow update: if (request.resource.data.kind=='basket' && atStore(store) && validBasketStock(store, pid))
-            || (owner() && request.resource.data.kind == 'count' && validStock(pid, store));
+            || (request.resource.data.kind=='count' && (owner() || (manager() && atStore(store)) || authorizedProduction(pid,store,request.resource.data.ref)) && validStock(pid,store));
         }
       }
       function validNewStock(pid, store) {
@@ -230,8 +306,8 @@ service cloud.firestore {
           && s.threshold is int && s.threshold >= 0 && s.threshold <= 1000000;
       }
       match /stockCosts/{cid} {
-        allow get: if owner();
-        allow create: if owner() && id(cid)
+        allow get: if owner() || manager() || canManufacture(resource.data.store);
+        allow create: if (owner() || (manager() && atStore(request.resource.data.store)) || authorizedProduction(request.resource.data.product,request.resource.data.store,cid)) && id(cid)
           && request.resource.data.keys().hasOnly(['product','store','unitCost'])
           && id(request.resource.data.store) && id(request.resource.data.product)
           && request.resource.data.unitCost is int && request.resource.data.unitCost >= 0
@@ -244,16 +320,18 @@ service cloud.firestore {
           && getAfter(path('stockCosts', cost)).data.store == store);
       }
       match /productPrivate/{pid} {
-        allow get, list: if owner();
-        allow create, update: if owner() && id(pid) && existsAfter(path('products',pid))
+        allow get, list: if canManageCatalog();
+        allow create, update: if canManageCatalog() && id(pid) && existsAfter(path('products',pid))
           && request.resource.data.keys().hasOnly(['supplier']) && request.resource.data.supplier is string
           && request.resource.data.supplier.size() <= 120;
       }
       match /stocks/{pid} {
-        allow get, list: if owner() || (operator() && location() == 'main');
-        allow create: if owner() && validNewStock(pid, 'main');
+        allow get, list: if canReadStock('main');
+        allow create: if ((canManageCatalog() && atStore('main')) || (request.resource.data.threshold==0 && authorizedProduction(pid,'main',request.resource.data.costRef)))
+          && validNewStock(pid,'main');
         allow update: if operator() && location() == 'main'
-          && (request.resource.data.kind == 'basket' ? validBasketStock('main', pid) : validStock(pid, 'main'));
+          && (request.resource.data.kind == 'basket' ? validBasketStock('main', pid) : validStock(pid, 'main'))
+          || (request.resource.data.kind=='count' && authorizedProduction(pid,'main',request.resource.data.ref) && validStock(pid,'main'));
       }
       function validStock(pid, store) {
         let stock = request.resource.data;
@@ -266,7 +344,8 @@ service cloud.firestore {
           && id(stock.ref) && newInBatch(movement)
           && source.product == pid && source.actor == request.auth.uid && source.get('store','main') == store
           && ((stock.kind == 'sale' && stock.get('costRef','') == prior.get('costRef','') && stock.threshold == prior.threshold && stock.quantity == prior.quantity - source.quantity)
-            || (stock.kind == 'count' && owner() && validCostReference(stock, prior.get('costRef',''), store, pid) && stock.quantity == source.quantity && stock.threshold == source.get('threshold',prior.threshold)));
+            || (stock.kind == 'count' && (owner() || (manager() && atStore(store)) || (authorizedProduction(pid,store,stock.ref) && stock.threshold==prior.threshold))
+              && validCostReference(stock, prior.get('costRef',''), store, pid) && stock.quantity == source.quantity && stock.threshold == source.get('threshold',prior.threshold)));
       }
       function validBasketStock(store, pid) {
         let stock = request.resource.data;
@@ -275,16 +354,18 @@ service cloud.firestore {
         let sale = getAfter(receipt).data;
         let line = sale.lines[stock.line];
         let product = get(path('products', pid)).data;
+        let discount = line.get('discount',0);
         return stock.diff(prior).affectedKeys().hasOnly(['quantity','version','kind','ref','line','updatedAt'])
-          && stock.kind == 'basket' && stock.version == prior.version + 1 && timestamp(stock.updatedAt)
-          && id(stock.ref) && stock.line is int && stock.line >= 0 && stock.line < sale.lines.size()
-          && newInBatch(receipt) && sale.store == store && sale.actor == request.auth.uid
-          && line.product == pid && line.keys().hasOnly(['product','name','price','quantity','productVersion','low','costRef','vatRateBps','vatAmount'])
+          && stock.version == prior.version + 1 && stock.updatedAt == request.time
+          && stock.line is int && stock.line >= 0 && stock.line < sale.lines.size()
+          && !exists(receipt) && sale.store == store && sale.actor == request.auth.uid
+          && line.product == pid && line.keys().hasOnly(['product','name','price','quantity','productVersion','low','costRef','vatRateBps','vatAmount','discount'])
           && line.get('costRef','') == prior.get('costRef','')
           && line.name == product.name && line.price == product.price && line.productVersion == product.version
-          && product.active == true && line.price is int && line.price >= 1 && line.price <= 100000000
+          && (!('quoteId' in sale) || validateQuotedStock(sale,line,stock.line))
+          && product.active == true
           && line.quantity is int && line.quantity >= 1 && line.quantity <= 999
-          && validBasketVat(line, product)
+          && discount is int && discount >= 0 && discount <= line.quantity * line.price && validBasketVat(line, product)
           && stock.quantity == prior.quantity - line.quantity && stock.quantity >= 0
           && line.low == (prior.quantity > prior.threshold && stock.quantity <= prior.threshold);
       }
@@ -292,55 +373,74 @@ service cloud.firestore {
         let rate = product.get('vatRateBps', -1);
         let amount = line.get('vatAmount', -1);
         let denominator = 10000 + rate;
-        let rounded = 2 * line.price * line.quantity * rate + denominator;
+        let rounded = 2 * netLine(line) * rate + denominator;
         return rate == -1 ? !line.keys().hasAny(['vatRateBps','vatAmount'])
           : line.vatRateBps == rate && amount is int && amount >= 0
             && 2 * amount * denominator <= rounded && rounded < 2 * (amount + 1) * denominator;
       }
       match /sales/{sid} {
-        allow get: if owner() || (operator() && (resource == null || resource.data.actor == request.auth.uid));
-        allow list: if owner() || own(resource.data);
+        allow get: if canReadSale(resource);
+        allow list: if owner() || (hasTask('sales') && own(resource.data));
         allow create: if hasTask('sales') && id(sid) && (request.resource.data.keys().hasAny(['lines']) ? validBasket(sid) : (location() == 'main' && validSale(sid)));
       }
       function lineTotal(lines, i) {
-        return i < lines.size() ? lines[i].quantity * lines[i].price : 0;
+        return i < lines.size() ? lines[i].quantity * lines[i].price - lines[i].get('discount',0) : 0;
+      }
+      function netLine(line) {
+        return line.quantity * line.price - line.get('discount',0);
+      }
+      function validDiscounts(line) {
+        let discount = line.get('discount',0);
+        return discount is int && discount >= 0 && discount <= line.quantity * line.price;
       }
       function lineLow(lines, i) {
         return i < lines.size() && lines[i].low;
       }
       function hasBasketStock(sale, sid, i) {
-        let product = sale.lines[i].product;
-        let sp = stockPath(sale.store, product);
-        let after = getAfter(sp).data;
-        return id(product) && after.version == get(sp).data.version + 1
-          && after.kind == 'basket' && after.ref == sid && after.line == i;
+        let after = getAfter(stockPath(sale.store, sale.lines[i].product)).data;
+        return after.kind == 'basket' && after.ref == sid && after.line == i;
       }
       function validBasket(sid) {
         let sale = request.resource.data;
         let lines = sale.lines;
         let payment = path('payments', sid);
-        return sale.keys().hasOnly(['actor','register','store','product','name','quantity','price','productVersion','low','lines','customer','customerId','customerPhone','total','currency','method','received','createdAt','channel'])
-          && (!('channel' in sale) || (advancedMode() && sale.channel in ['cheque','draft','transfer']
+        let m = member();
+        let business = get(/databases/$(db)/documents/businesses/$(bid)).data;
+        return sale.keys().hasOnly(['actor','register','store','product','name','quantity','price','productVersion','low','lines','customer','customerId','customerPhone','total','currency','method','received','createdAt','channel','quoteId'])
+          && (!('quoteId' in sale) || sale.quoteId==sid)
+          && (!('channel' in sale) || (business.get('advanced',false) && sale.channel in ['cheque','draft','transfer']
             && sale.received > 0 && sale.received <= sale.total))
-          && lines is list && lines.size() >= 1 && lines.size() <= 4
-          && sale.actor == request.auth.uid && sale.register == member().register && (owner() || sale.store == location())
-          && sale.currency == get(/databases/$(db)/documents/businesses/$(bid)).data.currency
+          && lines is list && lines.size() >= 1 && lines.size() <= 5
+          && sale.actor == request.auth.uid && sale.register == m.register && (m.role == 'owner' || sale.store == m.get('store','main'))
+          && sale.currency == business.currency
           && sale.product == lines[0].product && sale.name == lines[0].name && sale.quantity == lines[0].quantity
           && sale.price == lines[0].price && sale.productVersion == lines[0].productVersion
           && sale.customer is string && sale.customer.size() <= 120 && (sale.method == 'cash' || sale.customer.size() > 0)
-          && checkoutCustomer(sale)
-          && sale.low == (lineLow(lines,0) || lineLow(lines,1) || lineLow(lines,2) || lineLow(lines,3))
-          && sale.total == lineTotal(lines,0) + lineTotal(lines,1) + lineTotal(lines,2) + lineTotal(lines,3)
+          && checkoutCustomer(sale, business.get('advanced',false))
+          && sale.low == (lineLow(lines,0) || lineLow(lines,1) || lineLow(lines,2) || lineLow(lines,3) || lineLow(lines,4))
+          && sale.total == lineTotal(lines,0)+lineTotal(lines,1)+lineTotal(lines,2)+lineTotal(lines,3)+lineTotal(lines,4)
           && timestamp(sale.createdAt) && hasBasketStock(sale,sid,0)
           && (lines.size() < 2 || hasBasketStock(sale,sid,1))
           && (lines.size() < 3 || hasBasketStock(sale,sid,2))
           && (lines.size() < 4 || hasBasketStock(sale,sid,3))
-          && ((sale.method == 'unpaid' && sale.received == 0 && !existsAfter(payment))
+          && (lines.size() < 5 || hasBasketStock(sale,sid,4))
+          && ((sale.method == 'unpaid' && sale.total > 0 && sale.received == 0 && !existsAfter(payment))
             || (sale.method == 'cash' && sale.received is int && sale.received >= sale.total
-              && sale.received <= 100000000000 && newInBatch(payment))
+              && sale.received <= 100000000000 && (sale.total == 0 ? !existsAfter(payment) : newInBatch(payment)))
             || (sale.method == 'deposit' && ('customerId' in sale) && sale.received is int
               && sale.received >= 0 && sale.received < sale.total
               && (sale.received == 0 ? !existsAfter(payment) : newInBatch(payment))));
+      }
+      function validateQuotedStock(sale,line,index) {
+        let quote=get(path('quotes',sale.quoteId)).data;
+        let quoted=quote.lines[index];
+        return line.product==quoted.product && line.quantity==quoted.quantity
+          && line.price==quoted.price && line.productVersion==quoted.productVersion
+          && line.get('discount',0)==quoted.get('discount',0)
+          && (index!=0 || (advancedMode() && (owner() || (quote.actor==sale.actor
+            && 'quotes' in member().get('tasks',['sales','customers','quotes'])))
+            && quote.store==sale.store && quote.customerId==sale.customerId && quote.total==sale.total
+            && sale.lines.size()==quote.lines.size()));
       }
       function advancedMode() {
         return get(/databases/$(db)/documents/businesses/$(bid)).data.get('advanced',false) == true;
@@ -349,19 +449,31 @@ service cloud.firestore {
         let business=get(/databases/$(db)/documents/businesses/$(bid)).data;
         return business.get('advanced',false) && business.get('manufacturing',false);
       }
+      function canManufacture(store) {
+        return manufacturingEnabled() && hasTask('manufacturing') && atStore(store);
+      }
+      function authorizedProduction(product,store,rid) {
+        let ref=path('productionRuns',rid);
+        let r=getAfter(ref).data;
+        return id(rid) && canManufacture(store) && newInBatch(ref) && r.actor==request.auth.uid
+          && r.store==store && r.product==product && r.quantity>0;
+      }
       match /rawMaterials/{mid} {
-        allow get, list: if owner();
-        allow create, update: if owner() && manufacturingEnabled() && id(mid) && materialMovement(mid);
+        allow get, list: if owner() || canManufacture(resource.data.store);
+        allow create: if owner() && manufacturingEnabled() && id(mid) && materialMovement(mid);
+        allow update: if id(mid) && materialMovement(mid) && manufacturingEnabled()
+          && (owner() || (request.resource.data.quantity<resource.data.quantity && canManufacture(resource.data.store)));
       }
       function materialMovement(mid) {
         let m=request.resource.data;
         let before=resource==null?0:resource.data.quantity;
         let receipt=path('activity',m.event);
         let run=path('productionRuns',m.event);
-        return m.keys().hasOnly(['name','supplier','store','unit','cost','quantity','event']) && id(m.event)
+        return m.keys().hasOnly(['name','supplier','store','unit','customUnit','cost','quantity','event']) && id(m.event)
           && m.name is string && m.name.size() > 0 && m.name.size() <= 100
           && m.supplier is string && m.supplier.size() <= 120 && id(m.store)
-          && (m.store=='main' || exists(path('stores',m.store))) && m.unit in ['kg','each','roll']
+          && (m.store=='main' || exists(path('stores',m.store))) && m.unit in ['kg','each','roll','g','l','ml','m','box','bag','custom']
+          && (m.unit=='custom' ? invoiceText(m.customUnit,24) : !('customUnit' in m))
           && m.cost is int && m.cost >= 0 && m.cost <= 100000000
           && m.quantity is int && m.quantity >= 0 && m.quantity <= 1000000000
           && (resource==null || m.diff(resource.data).affectedKeys().hasOnly(['quantity','event']))
@@ -376,25 +488,40 @@ service cloud.firestore {
           || (lines.size()>2 && lines[2].id==mid && after==before-lines[2].used);
       }
       match /productionRuns/{rid} {
-        allow get, list: if owner();
-        allow create: if owner() && manufacturingEnabled() && id(rid) && productionRun(rid);
+        allow list: if owner() || canManufacture(resource.data.store);
+        allow get: if owner() || (resource==null ? canManufacture(location()) : canManufacture(resource.data.store));
+        allow create: if id(rid) && canManufacture(request.resource.data.store) && productionRun(rid);
       }
       function productionInput(line,rid,store) {
         let ref=path('rawMaterials',line.id);
         let m=get(ref).data;
         let after=getAfter(ref).data;
-        return line.keys().hasOnly(['id','name','unit','cost','used','scrap']) && id(line.id)
+        return line.keys().hasOnly(['id','name','unit','customUnit','cost','used','scrap']) && id(line.id)
           && line.name==m.name && line.unit==m.unit && line.cost==m.cost && m.store==store
+          && line.get('customUnit','')==m.get('customUnit','')
           && line.used is int && line.used>0 && line.scrap is int && line.scrap>=0 && line.scrap<=line.used
           && after.event==rid && after.quantity==m.quantity-line.used;
       }
       function productionOutput(r,rid) {
         let stock=stockPath(r.store,r.product);
-        let prior=exists(stock)?get(stock).data.quantity:0;
+        let prior=exists(stock)?get(stock).data:{'quantity':0};
         let product=getAfter(path('products',r.product)).data;
         let result=getAfter(stock).data;
         return id(r.product) && product.active && r.output==product.name
-          && result.quantity==prior+r.quantity && result.costRef==rid;
+          && result.quantity==prior.quantity+r.quantity && result.costRef==rid
+          && (owner() || verifiedProductionCost(r,rid,prior,result.quantity));
+      }
+      function usedMaterialCost(line) {
+        return line.unit in ['kg','l','m','custom'] ? int((line.used * line.cost + 500) / 1000) : line.used * line.cost;
+      }
+      function verifiedProductionCost(r,rid,prior,quantity) {
+        let inputs=r.inputs;
+        let rate=prior.get('costRef','');
+        let used=usedMaterialCost(inputs[0])+(inputs.size()>1?usedMaterialCost(inputs[1]):0)+(inputs.size()>2?usedMaterialCost(inputs[2]):0);
+        let cost=rate==''?used:used+prior.quantity*get(path('stockCosts',rate)).data.unitCost;
+        let denominator=rate==''?r.quantity:quantity;
+        let posted=getAfter(path('stockCosts',rid)).data.unitCost;
+        return posted==int((2 * cost + denominator) / (2 * denominator));
       }
       function productionRun(rid) {
         let r=request.resource.data;
@@ -415,6 +542,16 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paid','payment'])
           && id(request.resource.data.payment) && newInBatch(path('supplierPayments',request.resource.data.payment))
           && getAfter(path('supplierPayments',request.resource.data.payment)).data.bill==sid;
+      }
+      match /suppliers/{sid} {
+        allow get, list: if owner();
+        allow create, update: if owner() && id(sid) && validSupplier();
+      }
+      function validSupplier() {
+        let s=request.resource.data;
+        return s.keys().hasOnly(['name','email','phone','address','notes','active','updatedAt'])
+          && invoiceText(s.name,120) && s.email is string && s.email.size()<=254 && s.phone is string && s.phone.size()<=40
+          && s.address is string && s.address.size()<=300 && s.notes is string && s.notes.size()<=500 && s.active is bool && timestamp(s.updatedAt);
       }
       function newSupplierBill() {
         let s=request.resource.data;
@@ -483,9 +620,9 @@ service cloud.firestore {
           && newInBatch(path('monthlyInvoices',request.resource.data.invoice))
           && sid in getAfter(path('monthlyInvoices',request.resource.data.invoice)).data.sourceIds;
       }
-      function checkoutCustomer(sale) {
+      function checkoutCustomer(sale, advanced) {
         let cid = sale.get('customerId','');
-        return cid == '' ? !advancedMode() && !('customerPhone' in sale)
+        return cid == '' ? !('customerPhone' in sale) && !('channel' in sale) && (!advanced || sale.method == 'cash')
           : id(cid) && sale.customerPhone is string && sale.customerPhone.size() <= 40
             && matchesCustomer(cid,sale);
       }
@@ -520,30 +657,62 @@ service cloud.firestore {
       match /quotes/{qid} {
         allow get: if owner() || (hasTask('quotes') && (resource == null || resource.data.actor == request.auth.uid));
         allow list: if owner() || (hasTask('quotes') && own(resource.data));
-        allow create: if hasTask('quotes') && advancedMode() && id(qid) && validQuote();
+        allow create: if id(qid) && validQuote();
+      }
+      match /deliveries/{did} {
+        allow get, list: if owner() || (hasTask('delivery') && resource.data.assignee == request.auth.uid && resource.data.store == location());
+        allow create: if owner() && id(did) && validDelivery();
+        allow update: if (owner() || (hasTask('delivery') && resource.data.assignee == request.auth.uid && resource.data.store == location()))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt','updatedBy'])
+          && timestamp(request.resource.data.updatedAt) && request.resource.data.updatedBy == request.auth.uid
+          && ((resource.data.status == 'pending' && request.resource.data.status == 'out')
+            || (resource.data.status == 'out' && request.resource.data.status == 'delivered')
+            || (owner() && resource.data.status in ['pending','out'] && request.resource.data.status == 'cancelled'));
+      }
+      function validDelivery() {
+        let d = request.resource.data;
+        let worker = get(path('members',d.assignee)).data;
+        return d.keys().hasOnly(['store','assignee','assigneeName','customer','phone','address','saleId','scheduled','status','createdAt','updatedAt','updatedBy','createdBy'])
+          && id(d.store) && (d.store == 'main' || exists(path('stores',d.store))) && id(d.assignee)
+          && worker.role == 'cashier' && worker.active == true && worker.get('store','main') == d.store && 'delivery' in worker.get('tasks',[])
+          && d.assigneeName == worker.get('name','') && customerName(d.customer)
+          && d.phone is string && d.phone.size() <= 40 && d.address is string && d.address.size() > 0 && d.address.size() <= 300
+          && d.scheduled is string && d.scheduled.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+          && (d.saleId == '' || (id(d.saleId) && get(path('sales',d.saleId)).data.get('store','main') == d.store))
+          && d.status == 'pending' && d.createdBy == request.auth.uid && d.updatedBy == request.auth.uid
+          && timestamp(d.createdAt) && timestamp(d.updatedAt);
       }
       function quoteLine(line) {
         let product = get(path('products',line.product)).data;
-        return line.keys().hasOnly(['product','name','quantity','price','productVersion'])
-          && id(line.product) && line.name == product.name && line.price == product.price
+        let discount = line.get('discount',0);
+        return line.keys().hasOnly(['product','name','quantity','price','productVersion','discount'])
+          && line.name == product.name && line.price == product.price
           && line.productVersion == product.version && product.active
-          && line.price is int && line.price > 0 && line.quantity is int && line.quantity >= 1 && line.quantity <= 999;
+          && line.quantity is int && line.quantity >= 1 && line.quantity <= 999
+          && discount is int && discount >= 0 && discount <= line.quantity * line.price;
       }
       function validQuote() {
         let q = request.resource.data;
         let lines = q.lines;
+        let access = member();
+        let business = get(/databases/$(db)/documents/businesses/$(bid)).data;
+        let customer = get(path('customers',q.customerId)).data;
         return q.keys().hasOnly(['actor','store','customer','customerId','customerPhone','currency','lines','total','proposedDeposit','createdAt'])
-          && q.actor == request.auth.uid && (owner() || q.store == location())
-          && q.currency == get(/databases/$(db)/documents/businesses/$(bid)).data.currency
-          && id(q.customerId) && checkoutCustomer(q) && timestamp(q.createdAt)
-          && lines is list && lines.size() >= 1 && lines.size() <= 4 && quoteLine(lines[0])
+          && q.actor == request.auth.uid && access.active == true
+          && (access.role == 'owner' || (access.role == 'cashier' && q.store == access.get('store','main')
+            && 'quotes' in access.get('tasks',['sales','customers','quotes'])))
+          && business.get('advanced',false) && q.currency == business.currency
+          && id(q.customerId) && q.customerPhone is string && q.customerPhone.size() <= 40 && q.createdAt == request.time
+          && q.customer == customer.name && (customer.store == q.store || access.role == 'owner')
+          && lines is list && lines.size() >= 1 && lines.size() <= 5 && quoteLine(lines[0])
           && (lines.size() < 2 || quoteLine(lines[1])) && (lines.size() < 3 || quoteLine(lines[2])) && (lines.size() < 4 || quoteLine(lines[3]))
-          && q.total == lineTotal(lines,0)+lineTotal(lines,1)+lineTotal(lines,2)+lineTotal(lines,3)
+          && (lines.size() < 5 || quoteLine(lines[4]))
+          && q.total == lineTotal(lines,0)+lineTotal(lines,1)+lineTotal(lines,2)+lineTotal(lines,3)+lineTotal(lines,4)
           && q.proposedDeposit is int && q.proposedDeposit >= 0 && q.proposedDeposit <= q.total;
       }
       match /stockCounts/{cid} {
-        allow get, list: if owner();
-        allow create: if owner() && id(cid) && validCount(cid);
+        allow get, list: if owner() || manager();
+        allow create: if id(cid) && (owner() || (manager() && atStore(request.resource.data.get('store','main'))) || authorizedProduction(request.resource.data.product,request.resource.data.store,cid)) && validCount(cid);
       }
       function validCount(cid) {
         let count = request.resource.data;
@@ -562,8 +731,8 @@ service cloud.firestore {
           && timestamp(count.createdAt);
       }
       match /payments/{sid} {
-        allow get: if owner() || (operator() && (resource == null || resource.data.actor == request.auth.uid));
-        allow list: if owner() || own(resource.data);
+        allow get: if canReadSale(resource);
+        allow list: if owner() || (hasTask('sales') && own(resource.data));
         allow create: if hasTask('sales') && id(sid)
           && ('sequence' in request.resource.data ? validBalancePayment(sid) : validPayment(sid));
       }

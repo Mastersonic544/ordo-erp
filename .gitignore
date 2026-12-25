@@ -14,3 +14,5 @@ local.properties
 /.ordo-rules-*.json
 /docs/screenshots/*.png
 firebase-export-*/
+.wrangler/
+apps/site/public/downloads/

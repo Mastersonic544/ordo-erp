@@ -131,6 +131,10 @@ struct Line {
     quantity: u16,
     price: u64,
     version: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item_discount: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item_discount_bps: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -138,6 +142,10 @@ struct Line {
 struct Basket {
     id: String,
     lines: Vec<Line>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    basket_discount: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    basket_discount_bps: Option<u64>,
     customer: Option<String>,
     customer_id: Option<String>,
     customer_phone: Option<String>,
@@ -186,7 +194,11 @@ fn load_basket(
                 quantity: draft.quantity,
                 price: draft.price,
                 version: draft.version,
+                item_discount: None,
+                item_discount_bps: None,
             }],
+            basket_discount: None,
+            basket_discount_bps: None,
             customer: None,
             customer_id: None,
             customer_phone: None,
@@ -196,8 +208,21 @@ fn load_basket(
         }))
 }
 
+fn after_discount(gross: u64, amount: Option<u64>, rate: Option<u64>) -> Result<u64, String> {
+    let discount = match rate {
+        Some(rate) if rate <= 10_000 => (gross * rate + 5_000) / 10_000,
+        None => amount.unwrap_or(0),
+        _ => return Err("Enter a discount between 0% and 100%.".into()),
+    };
+    gross
+        .checked_sub(discount)
+        .ok_or_else(|| "Discount exceeds the amount.".into())
+}
+
+const MAX_BASKET_LINES: usize = 5;
+
 fn basket_total(basket: &Basket) -> Result<u64, String> {
-    if basket.lines.is_empty() || basket.lines.len() > 4 {
+    if basket.lines.is_empty() || basket.lines.len() > MAX_BASKET_LINES {
         return Err("Invalid basket size.".into());
     }
     let mut seen = std::collections::HashSet::new();
@@ -206,7 +231,7 @@ fn basket_total(basket: &Basket) -> Result<u64, String> {
         if !seen.insert(&line.product) {
             return Err("Duplicate basket item.".into());
         }
-        total += draft_total(&Draft {
+        let gross = draft_total(&Draft {
             id: basket.id.clone(),
             product: line.product.clone(),
             quantity: line.quantity,
@@ -215,7 +240,9 @@ fn basket_total(basket: &Basket) -> Result<u64, String> {
             method: None,
             received: None,
         })?;
+        total += after_discount(gross, line.item_discount, line.item_discount_bps)?;
     }
+    let total = after_discount(total, basket.basket_discount, basket.basket_discount_bps)?;
     if basket
         .customer
         .as_ref()
@@ -300,6 +327,32 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn basket_prices_percentages_on_the_current_subtotal() {
+        let mut basket: Basket = serde_json::from_str(
+            r#"{"id":"key","lines":[{"product":"coffee","quantity":1,"price":11900,"version":1,"itemDiscountBps":1250}],"basketDiscountBps":1000}"#,
+        )
+        .unwrap();
+        assert_eq!(basket_total(&basket).unwrap(), 9371);
+        basket.lines[0].quantity = 2;
+        assert_eq!(basket_total(&basket).unwrap(), 18742);
+        basket.basket_discount_bps = Some(10_001);
+        assert!(basket_total(&basket).is_err());
+    }
+
+    #[test]
+    fn basket_accepts_the_line_limit_and_rejects_one_more() {
+        let line = |index: usize| format!(
+            r#"{{"product":"item{index}","quantity":1,"price":100,"version":1}}"#
+        );
+        let lines = (0..MAX_BASKET_LINES).map(line).collect::<Vec<_>>().join(",");
+        let basket: Basket = serde_json::from_str(&format!(r#"{{"id":"key","lines":[{lines}]}}"#)).unwrap();
+        assert_eq!(basket_total(&basket).unwrap(), MAX_BASKET_LINES as u64 * 100);
+        let extra = line(MAX_BASKET_LINES);
+        let oversized: Basket = serde_json::from_str(&format!(r#"{{"id":"key","lines":[{lines},{extra}]}}"#)).unwrap();
+        assert!(basket_total(&oversized).is_err());
+    }
 
     #[test]
     fn draft_survives_reopen_with_pending_checkout_and_isolated_accounts() {

@@ -2,10 +2,12 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertFails } from '@firebase/rules-unit-testing';
-import { collection, doc, getDoc, setDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp, Timestamp, getDocs } from 'firebase/firestore';
-import { checkout, propose, redeem, countStock, items, sellBasket, collectCash, addBalancePayment, stockDoc, reportProfit, paidAmount } from '../packages/contracts/model.ts';
+import { collection, doc, getDoc, setDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp, Timestamp, getDocs, query, where } from 'firebase/firestore';
+import { checkout, propose, redeem, countStock, items, sellBasket, collectCash, addBalancePayment, stockDoc, reportProfit, paidAmount, priceBasket, discountedLineTotal } from '../packages/contracts/model.ts';
 import { saveCustomer } from '../packages/contracts/customers.ts';
-import { saveQuote } from '../packages/contracts/quotes.ts';
+import { convertQuote,saveQuote } from '../packages/contracts/quotes.ts';
+import { csvImportId,readTemplate } from '../packages/contracts/csv.ts';
+import { addMaterialEntry,addStockEntry,materialEntry,materialHeaders,stockEntry,stockHeaders } from '../packages/contracts/inventory.ts';
 
 let env, owner, cashier, second;
 const tenant = 'atlas';
@@ -88,10 +90,10 @@ test('A12 membership revocation blocks subsequent writes', async () => {
   await assertFails(sale(cashier,'revoked'));
 });
 
-test('basket checkout scopes stock by store, commits four distinct lines, and collects due payments without a code', async () => {
+test('basket checkout scopes stock by store, commits five distinct lines, and collects due payments without a code', async () => {
   await setDoc(ref(owner,'stores','branch'),{name:'Branch'});
   await setDoc(ref(owner,'members','cashier2'),{role:'cashier',active:true,store:'branch',register:'02',email:'cashier2@ordo.test'});
-  const products = ['card','bag','wrap','frame'].map(product=>({product,quantity:1,price:1000,version:1}));
+  const products = ['card','bag','wrap','frame','ribbon'].map(product=>({product,quantity:1,price:1000,version:1}));
   for(const {product} of products){
     await setDoc(ref(owner,'products','sku_'+product.toUpperCase()),{name:product,sku:product.toUpperCase(),version:1,price:1000,active:true,barcode:'',category:'Gift',unit:'each'});
     await setDoc(stockDoc(owner,tenant,'branch','sku_'+product.toUpperCase()),{quantity:2,threshold:1,version:1});
@@ -103,10 +105,10 @@ test('basket checkout scopes stock by store, commits four distinct lines, and co
   await assertFails(setDoc(ref(second,'stores','forged'),{name:'No'}));
   await assertFails(setDoc(ref(second,'products','sku_FORGED'),{name:'No'}));
   await assertFails(sellBasket(second,tenant,'cashier2','02','main','TND',{id:'wrong-store',lines:[cart('x')]},'cash',12500));
-  const cartInput = {id:'basket-four',lines,customer:'Test customer'};
+  const cartInput = {id:'basket-five',lines,customer:'Test customer'};
   const receipt = await sellBasket(second,tenant,'cashier2','02','branch','TND',cartInput,'cash',5000);
-  assert.equal(receipt.total,4000);
-  assert.equal(receipt.lines.length,4);
+  assert.equal(receipt.total,5000);
+  assert.equal(receipt.lines.length,5);
   assert.ok(receipt.lines.every(l=>l.low));
   assert.equal((await sellBasket(second,tenant,'cashier2','02','branch','TND',cartInput,'cash',5000)).id,receipt.id);
   assert.deepEqual(await data('stocks','coffee'),main);
@@ -117,7 +119,7 @@ test('basket checkout scopes stock by store, commits four distinct lines, and co
   await collectCash(second,tenant,unpaid,'cashier2');
   await collectCash(second,tenant,unpaid,'cashier2');
   assert.equal((await data('payments',unpaid.id)).recordedBy,'cashier2');
-  assert.equal((await data('payments',unpaid.id)).amount,4000);
+  assert.equal((await data('payments',unpaid.id)).amount,5000);
   const barcode = writeBatch(owner);
   barcode.set(ref(owner,'products','sku_BOOK'),{name:'Gift book',sku:'BOOK',barcode:'GiftBook',category:'Gift',unit:'each',price:2400,active:true,version:1});
   barcode.set(ref(owner,'barcodes','giftbook'),{product:'sku_BOOK'});
@@ -235,7 +237,7 @@ test('advanced checkout requires registered customers, records exact deposits an
   assert.equal(renamed.id,customer.id);
   const product='sku_BOOK';
   const lines=[];
-  for(const id of ['sku_CARD','sku_BAG','sku_WRAP',product]){
+  for(const id of ['sku_CARD','sku_BAG','sku_WRAP',product,'sku_RIBBON']){
     const item=await data('products',id);
     const stockRef=stockDoc(owner,tenant,branch,id);
     const stock=(await getDoc(stockRef)).data();
@@ -244,16 +246,22 @@ test('advanced checkout requires registered customers, records exact deposits an
   }
   const total=lines.reduce((sum,line)=>sum+line.price,0);
   const stock=stockDoc(second,tenant,branch,product);
-  await assertFails(sellBasket(second,tenant,'cashier2','02',branch,'TND',{id:'anonymous-advance',lines},'cash',total));
+  await assert.rejects(sellBasket(second,tenant,'cashier2','02',branch,'TND',{id:'anonymous-credit',lines},'deposit',0),/customer/);
   const basket={id:'advanced-deposit',lines,customer:renamed.name,customerId:renamed.id,customerPhone:'12345678'};
   const quote=await saveQuote(second,tenant,'cashier2',branch,'TND',{...basket,id:'advanced-quote'},0);
   assert.equal(quote.total,total);
   assert.equal(quote.proposedDeposit,0);
   assert.equal((await getDoc(stock)).data().quantity,10);
+  await assertFails(convertQuote(cashier,tenant,'cashier','01',quote,0,'cash'));
+  const converted=await convertQuote(second,tenant,'cashier2','02',quote,0,'cash');
+  assert.equal(converted.quoteId,quote.id);
+  await convertQuote(second,tenant,'cashier2','02',quote,1000,'cash');
+  assert.equal((await getDoc(stock)).data().quantity,9);
+  assert.equal(await data('payments',converted.id),undefined);
   const sale=await sellBasket(second,tenant,'cashier2','02',branch,'TND',basket,'deposit',1000);
   assert.equal((await data('payments',sale.id)).amount,1000);
   assert.equal(paidAmount(sale,[]),1000);
-  assert.equal((await getDoc(stock)).data().quantity,9);
+  assert.equal((await getDoc(stock)).data().quantity,8);
   await collectCash(second,tenant,sale,'cashier2');
   await collectCash(second,tenant,sale,'cashier2');
   const settlement={id:sale.id+'_balance',...await data('payments',sale.id+'_balance')};
@@ -274,6 +282,11 @@ test('advanced checkout requires registered customers, records exact deposits an
   assert.equal(final.tendered-final.amount,600);
   assert.equal(final.cumulative,total);
   assert.equal((await data('receivableAlerts',zero.id)).open,false);
+  const discounted=await saveQuote(second,tenant,'cashier2',branch,'TND',{
+    ...basket,id:'five-lines-discounted',basketDiscount:7,lines:lines.map(line=>({...line,itemDiscount:100})),
+  },0);
+  const discountedSale=await convertQuote(second,tenant,'cashier2','02',discounted,0,'cash');
+  assert.equal(discountedSale.total,total-(lines.length*100+7));
   await setDoc(ref(owner,'productPrivate',product),{supplier:'Example supplier'});
   await assertFails(getDoc(ref(second,'productPrivate',product)));
   await assertFails(getDocs(collection(second,'businesses',tenant,'activity')));
@@ -283,4 +296,205 @@ test('advanced checkout requires registered customers, records exact deposits an
   await saveCustomer(second,tenant,branch,'Authorized Customer',undefined,undefined,'cashier2');
   await updateDoc(ref(owner,'members','cashier2'),{tasks:[]});
   await assert.rejects(saveCustomer(second,tenant,branch,'Unauthorized Customer'));
+});
+
+test('a manufacturer posts a mixed-unit run only at their assigned store',async()=>{
+  await updateDoc(doc(owner,'businesses',tenant),{name:'Gift Shop',advanced:true,manufacturing:true});
+  const user='maker1',product='sku_BATCH_TEST',store='main';
+  await setDoc(ref(owner,'members',user),{role:'cashier',job:'manufacturer',email:'maker@example.test',active:true,store,register:'M1',tasks:['manufacturing']});
+  const maker=env.authenticatedContext(user).firestore();
+  await setDoc(ref(owner,'products',product),{name:'Test packets',sku:'BATCH_TEST',barcode:'',category:'',unit:'each',price:100,active:true,version:1});
+  for(const [id,name,unit,cost,quantity,customUnit] of [
+    ['test_sugar','Test sugar','kg',2400,3000,undefined],['test_paper','Test paper','custom',4200,2000,'spool'],
+  ]){
+    const batch=writeBatch(owner);
+    batch.set(ref(owner,'activity',id+'_received'),{actor:'owner',kind:'Material received',label:name,store,change:quantity,createdAt:serverTimestamp()});
+    batch.set(ref(owner,'rawMaterials',id),{name,unit,cost,quantity,store,supplier:'Demo',event:id+'_received',...(customUnit?{customUnit}:{})});
+    await batch.commit();
+  }
+  const run='test-mixed-run';
+  const inputs=[
+    {id:'test_sugar',name:'Test sugar',unit:'kg',cost:2400,used:1000,scrap:100},
+    {id:'test_paper',name:'Test paper',unit:'custom',customUnit:'spool',cost:4200,used:1000,scrap:0},
+  ];
+  function post(db,cost){
+    const batch=writeBatch(db);
+    batch.set(ref(db,'productionRuns',run),{actor:user,store,inputs,product,output:'Test packets',quantity:100,note:'',createdAt:serverTimestamp()});
+    batch.update(ref(db,'rawMaterials','test_sugar'),{quantity:2000,event:run});
+    batch.update(ref(db,'rawMaterials','test_paper'),{quantity:1000,event:run});
+    batch.set(ref(db,'stockCosts',run),{product,store,unitCost:cost});
+    batch.set(stockDoc(db,tenant,store,product),{quantity:100,threshold:0,version:1,costRef:run});
+    batch.set(ref(db,'activity',run),{actor:user,kind:'Production completed',label:'Test packets',store,change:100,createdAt:serverTimestamp()});
+    return batch.commit();
+  }
+  await assertFails(post(cashier,66));
+  await assertFails(post(maker,99));
+  await assertFails(getDocs(collection(maker,'businesses',tenant,'suppliers')));
+  await post(maker,66);
+  assert.equal(await data('rawMaterials','test_sugar').then(row=>row.quantity),2000);
+  assert.equal((await data('productionRuns',run)).inputs[0].scrap,100);
+  assert.equal((await getDoc(stockDoc(owner,tenant,store,product))).data().quantity,100);
+});
+
+test('line and basket discounts carry through a quote, TVA, payment, and profit',async()=>{
+  const bid='discount-test';
+  const member=ref(owner,'members','owner',bid);
+  await env.withSecurityRulesDisabled(async context=>{
+    const db=context.firestore();
+    await setDoc(doc(db,'businesses',bid),{currency:'TND',advanced:true});
+    await setDoc(ref(db,'members','owner',bid),{active:true,role:'owner',register:'01'});
+    for(const [id,price,vatRateBps] of [['a',11900,1900],['b',10700,700]]){
+      await setDoc(ref(db,'products',id,bid),{name:id,price,vatRateBps,version:1,active:true});
+      await setDoc(ref(db,'stocks',id,bid),{quantity:10,threshold:0,version:1,costRef:id});
+      await setDoc(ref(db,'stockCosts',id,bid),{store:'main',product:id,unitCost:1000});
+    }
+  });
+  assert.equal((await getDoc(member)).exists(),true);
+  const customer=await saveCustomer(owner,bid,'main','Discount Customer');
+  const lines=[{product:'a',quantity:2,price:11900,version:1,itemDiscount:3800},{product:'b',quantity:1,price:10700,version:1}];
+  const basket={id:'discounted',lines,basketDiscountBps:1000,customer:customer.name,customerId:customer.id};
+  assert.deepEqual(priceBasket(lines,3070),{subtotal:30700,total:27630,discounts:[5800,1070]});
+  assert.deepEqual(priceBasket(lines,0,1000),priceBasket(lines,3070));
+  assert.equal(priceBasket([{...lines[0],quantity:1,itemDiscountBps:1250}]).total,10412);
+  assert.equal(priceBasket([{...lines[0],quantity:2,itemDiscountBps:1250}]).total,20825);
+  assert.throws(()=>priceBasket(lines,0,10001),/0% and 100%/);
+  assert.throws(()=>priceBasket(lines,30701),/exceeds/);
+  const quote=await saveQuote(owner,bid,'owner','main','TND',basket,0);
+  const {id,createdAt,...quoteFields}=quote;
+  await assertFails(setDoc(ref(owner,'quotes','invalid-allocation',bid),{
+    ...quoteFields,total:100,createdAt:serverTimestamp(),
+  }));
+  const sale=await convertQuote(owner,bid,'owner','01',quote,27630,'cash');
+  assert.equal(sale.total,27630);
+  assert.deepEqual(sale.lines.map(discountedLineTotal),[18000,9630]);
+  assert.deepEqual(sale.lines.map(line=>line.vatAmount),[2874,630]);
+  assert.equal((await getDoc(ref(owner,'payments',sale.id,bid))).data().amount,27630);
+  assert.equal((await reportProfit(owner,bid,[sale])).amount,21126);
+  const free=await sellBasket(owner,bid,'owner','01','main','TND',{
+    ...basket,id:'free-basket',lines:[{...lines[0],quantity:1,itemDiscountBps:10000}],basketDiscountBps:undefined,
+  },'cash',0);
+  assert.equal(free.total,0);
+  assert.equal((await getDoc(ref(owner,'payments',free.id,bid))).exists(),false);
+});
+
+test('Delivery workers only see their assignments and can move them through valid statuses',async()=>{
+  const workerId='delivery-one';
+  const member=ref(owner,'members',workerId);
+  const record={role:'cashier',job:'delivery',name:'Test Courier',email:'delivery@example.test',active:true,store:'main',register:'D1',tasks:['delivery']};
+  await setDoc(member,record);
+  await setDoc(ref(owner,'members','delivery-two'),{...record,name:'Other Courier',email:'other-delivery@example.test',register:'D2'});
+  const worker=env.authenticatedContext(workerId).firestore();
+  const other=env.authenticatedContext('delivery-two').firestore();
+  const initial={store:'main',assignee:workerId,assigneeName:record.name,customer:'Test recipient',phone:'',
+    address:'Example address',saleId:'',scheduled:'2026-12-13',status:'pending',
+    createdBy:'owner',updatedBy:'owner',createdAt:serverTimestamp(),updatedAt:serverTimestamp()};
+  await setDoc(ref(owner,'deliveries','delivery-test'),initial);
+  await assertFails(setDoc(ref(owner,'deliveries','bad-worker'),{...initial,assignee:'cashier'}));
+  await assertFails(getDoc(ref(other,'deliveries','delivery-test')));
+  await assertFails(getDocs(collection(worker,'businesses',tenant,'deliveries')));
+  const mine=query(collection(worker,'businesses',tenant,'deliveries'),where('store','==','main'),where('assignee','==',workerId));
+  assert.equal((await getDocs(mine)).size,1);
+  await assertFails(getDoc(ref(worker,'products','coffee')));
+  await assertFails(getDoc(ref(worker,'sales','cash')));
+  const delivery=ref(worker,'deliveries','delivery-test');
+  const edit=status=>updateDoc(delivery,{status,updatedBy:workerId,updatedAt:serverTimestamp()});
+  await assertFails(edit('delivered'));
+  await assertFails(edit('cancelled'));
+  await assertFails(updateDoc(delivery,{address:'Different address'}));
+  await edit('out');
+  await edit('delivered');
+  await assertFails(edit('out'));
+  assert.equal((await data('deliveries','delivery-test')).status,'delivered');
+  await updateDoc(member,{tasks:[]});
+  await assertFails(getDocs(mine));
+});
+
+test('CSV templates preserve Excel row numbers and import valid stock and material rows once',async()=>{
+  const csv='\uFEFF'+stockHeaders.join(';')+'\r\n"Tea; \u00e9dition";Drinks;;2,500;1,250;19;3;0;;"=""0070"""\r\n;Food;NULL;NULL;1;0;5;1;001234567890;NULL\r\n';
+  const [row,missing]=readTemplate(csv,stockHeaders);
+  assert.equal(row.line,2);
+  assert.equal(missing.line,3);
+  const incomplete=stockEntry(missing.cells,3);
+  assert.equal(incomplete.name,'');
+  assert.equal(incomplete.price,0);
+  assert.equal(incomplete.supplier,'');
+  assert.equal(incomplete.barcode,'001234567890');
+  await addStockEntry(owner,tenant,'owner','main',incomplete,'draftcsv');
+  const draft=doc(owner,'businesses',tenant,'products','sku_DRAFTCSV');
+  assert.equal((await getDoc(draft)).data().active,false);
+  await assertFails(updateDoc(draft,{active:true,version:2}));
+  await assert.rejects(addStockEntry(owner,tenant,'owner','main',incomplete,'duplicatecsv'),/already belongs/);
+  await updateDoc(draft,{name:'Fixed',price:1000,active:true,version:2});
+  assert.throws(()=>readTemplate('different;header',stockHeaders),/header/);
+  assert.throws(()=>readTemplate(stockHeaders.join(',')+'\n"unfinished',stockHeaders),/Line 2/);
+  const item=stockEntry(row.cells,3);
+  assert.equal(item.name,'Tea; \u00e9dition');
+  assert.equal(item.price,2500);
+  assert.equal(item.reference,'0070');
+  assert.equal('reference' in incomplete,false);
+  assert.equal(stockEntry(missing.cells.slice(0,9),3).barcode,'001234567890');
+  assert.equal(item.unitCost,1250);
+  const itemId=await csvImportId('main',item);
+  await assertFails(addStockEntry(cashier,tenant,'cashier','main',item,itemId));
+  assert.equal(await addStockEntry(owner,tenant,'owner','main',item,itemId),true);
+  assert.equal(await addStockEntry(owner,tenant,'owner','main',item,itemId),false);
+  const stock=(await getDoc(stockDoc(owner,tenant,'main','sku_'+itemId.toUpperCase()))).data();
+  assert.equal(stock.quantity,3);
+  assert.equal((await data('products','sku_'+itemId.toUpperCase())).reference,'0070');
+  assert.equal((await data('stockCosts',stock.costRef)).unitCost,1250);
+  const [material]=readTemplate(materialHeaders.join(',')+'\n"Import ""sample""",,kg,,2.850,5.120\n',materialHeaders);
+  const entry=materialEntry(material.cells,3);
+  assert.equal(entry.quantity,5120);
+  assert.throws(()=>materialEntry(['Raw sample','','custom','','1','5'],3),/custom_unit: required/);
+  const materialId=await csvImportId('main',entry);
+  await assertFails(addMaterialEntry(cashier,tenant,'cashier','main',entry,materialId));
+  assert.equal(await addMaterialEntry(owner,tenant,'owner','main',entry,materialId),true);
+  assert.equal(await addMaterialEntry(owner,tenant,'owner','main',entry,materialId),false);
+  assert.equal((await data('rawMaterials',materialId)).quantity,5120);
+});
+
+test('managers add, rename, and rebarcode store items without owner-only access', async () => {
+  const managerId='manager-one';
+  await setDoc(ref(owner,'members',managerId),{role:'cashier',job:'manager',name:'Store manager',email:'manager@ordo.test',active:true,store:'branch',register:'M1',tasks:['sales','customers','quotes','manufacturing','delivery']});
+  const manager=env.authenticatedContext(managerId).firestore();
+  const entry=stockEntry(['Manager item','Gift','First supplier','2.500','1.000','19','3','1','MGR-001'],3);
+  await assertFails(addStockEntry(second,tenant,'cashier2','branch',entry,'manager-create'));
+  await assertFails(addStockEntry(manager,tenant,managerId,'main',entry,'manager-main'));
+  assert.equal(await addStockEntry(manager,tenant,managerId,'branch',entry,'manager-create'),true);
+  const id='sku_MANAGER-CREATE';
+  assert.equal((await data('products',id)).name,'Manager item');
+  assert.equal((await data('barcodes','mgr-001')).product,id);
+  const product=await data('products',id);
+  const edit=writeBatch(manager);
+  edit.set(ref(manager,'barcodes','mgr-002'),{product:id});
+  edit.delete(ref(manager,'barcodes','mgr-001'));
+  edit.update(ref(manager,'products',id),{name:'Renamed by manager',barcode:'MGR-002',version:product.version+1});
+  edit.set(ref(manager,'productPrivate',id),{supplier:'Second supplier'});
+  edit.set(ref(manager,'activity','manager-edit-event'),{actor:managerId,kind:'Item edited',label:'Renamed by manager',store:'branch',change:0,createdAt:serverTimestamp()});
+  await edit.commit();
+  assert.equal((await data('products',id)).name,'Renamed by manager');
+  assert.equal((await data('products',id)).barcode,'MGR-002');
+  assert.equal(await data('barcodes','mgr-001'),undefined);
+  assert.equal((await data('barcodes','mgr-002')).product,id);
+  assert.equal((await data('productPrivate',id)).supplier,'Second supplier');
+  const renamed=await data('products',id);
+  const duplicate=writeBatch(manager);
+  duplicate.update(ref(manager,'products',id),{name:'Duplicate barcode',barcode:'GiftBook',version:renamed.version+1});
+  await assertFails(duplicate.commit());
+  const noRemove=writeBatch(manager);
+  noRemove.update(ref(manager,'products',id),{name:'Missing old barcode cleanup',barcode:'',version:renamed.version+1});
+  await assertFails(noRemove.commit());
+  const clear=writeBatch(manager);
+  clear.delete(ref(manager,'barcodes','mgr-002'));
+  clear.update(ref(manager,'products',id),{barcode:'',version:renamed.version+1});
+  await clear.commit();
+  assert.equal((await data('products',id)).barcode,'');
+  assert.equal(await data('barcodes','mgr-002'),undefined);
+  const stock={id,...(await getDoc(stockDoc(manager,tenant,'branch',id))).data()};
+  await countStock(manager,tenant,managerId,stock,4,'Manager recount','manager-count','branch');
+  assert.equal((await getDoc(stockDoc(manager,tenant,'branch',id))).data().quantity,4);
+  await assertFails(updateDoc(ref(second,'products',id),{name:'Cashier edit',version:renamed.version+2}));
+  await assertFails(setDoc(ref(manager,'members',managerId),{role:'owner',active:true,register:'M1'}));
+  await assertFails(setDoc(ref(manager,'stores','manager-store'),{name:'Not allowed'}));
+  await assertFails(updateDoc(doc(manager,'businesses',tenant),{name:'Not allowed'}));
 });

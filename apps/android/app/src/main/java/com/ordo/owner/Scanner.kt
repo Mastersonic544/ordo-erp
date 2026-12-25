@@ -57,6 +57,8 @@ internal fun Scanner(startImmediately: Boolean = false, onFound: (String) -> Uni
         val main = ContextCompat.getMainExecutor(context)
         val reader = MultiFormatReader()
         var disposed = false
+        var lastCode = ""
+        var lastTime = 0L
         val preview = Preview.Builder().build().apply { setSurfaceProvider(view.surfaceProvider) }
         val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
         analysis.setAnalyzer(executor) { image ->
@@ -66,7 +68,12 @@ internal fun Scanner(startImmediately: Boolean = false, onFound: (String) -> Uni
                 plane.buffer.get(bytes)
                 val source = PlanarYUVLuminanceSource(bytes, plane.rowStride, image.height, 0, 0, image.width, image.height, false)
                 val match = reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text
-                main.execute { if (!disposed && active) { active = false; callback(match) } }
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (match != lastCode || now - lastTime > 1400L) {
+                    lastCode = match
+                    lastTime = now
+                    main.execute { if (!disposed && active) callback(match) }
+                }
             } catch (_: ReaderException) {
             } finally {
                 reader.reset()

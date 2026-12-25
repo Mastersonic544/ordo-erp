@@ -1,0 +1,4 @@
+{
+  "firestore": {"rules": "firebase/firestore.rules"},
+  "emulators": {"auth": {"port": 9299}, "firestore": {"port": 18280,"websocketPort":9250}, "hub":{"port":4401}, "logging":{"port":4501}, "ui": {"enabled": false}, "singleProjectMode": true}
+}

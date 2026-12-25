@@ -1,25 +1,51 @@
+import {BarcodeField} from '../../../packages/contracts/Barcode';
+import {ItemImage} from '../../../packages/contracts/ItemImage';
+import {uploadItemImage} from '../../../packages/contracts/cloudinary';
 import { tr } from '../../../packages/contracts/language';
 import { isTauri } from '@tauri-apps/api/core';
 import { useEffect,useState,type FormEvent } from 'react';
 import { deleteApp,initializeApp } from 'firebase/app';
-import { createUserWithEmailAndPassword,deleteUser,inMemoryPersistence,setPersistence,signInWithEmailAndPassword } from 'firebase/auth';
+import { createUserWithEmailAndPassword,deleteUser,inMemoryPersistence,sendPasswordResetEmail,setPersistence,signInWithEmailAndPassword } from 'firebase/auth';
 import { collection,getDocFromServer,onSnapshot,runTransaction,writeBatch } from 'firebase/firestore';
-import { makeAuth,parseMoney,parseUnitCost,stockDoc,storeDoc,tokens,usingEmulators,workerTasks,type Product,type Membership,type WorkerTask } from '../../../packages/contracts/model';
-import { db,useTask,type Session } from '../../../packages/contracts/ui';
+import { makeAuth,parseMoney,storeDoc,tokens,usingEmulators,workerTasks,workerPresets,type Product,type Membership,type WorkerTask,type WorkerJob } from '../../../packages/contracts/model';
+import { auth,db,Icon,useTask,type Session } from '../../../packages/contracts/ui';
 import { parseVatRate,tunisiaVatRates } from '../../../packages/contracts/vat';
 import {activity,importantEvent} from '../../../packages/contracts/activity';
+import {SupplierInput} from './Suppliers';
+import {addStockEntry,stockEntry} from '../../../packages/contracts/inventory';
 
 type Store = {id:string;name:string};
 type Cashier = Membership&{id:string;email?:string;name?:string};
-const taskLabels:Record<WorkerTask,string>={sales:'Complete sales and take payments',customers:'Add customers',quotes:'Create and access devis'};
+const taskLabels:Record<WorkerTask,string>={sales:'Sales and receipts',customers:'Customers',quotes:'Devis',manufacturing:'Manufacturing',delivery:'Delivery'};
+const jobs:Record<WorkerJob,string>={cashier:'Cashier',manager:'Manager',manufacturer:'Manufacturer',delivery:'Delivery worker'};
 
-export function Manage({session,stores,products,mode,item,initialStore='main',online,staffId,onStore,onStaff}:{session:Session;stores:Store[];products:Product[];mode:'item'|'manage';item?:Product;initialStore?:string;online:boolean;staffId?:string;onStore?:(id:string)=>void;onStaff?:(id:string)=>void}){
+function WorkerPermissions({member}:{member?:Membership}){
+  const [job,setJob]=useState<WorkerJob>(member?.job??'cashier');
+  const [tasks,setTasks]=useState<WorkerTask[]>(member?.tasks??workerPresets[job]);
+  return <>
+    <label>{tr("Worker role")}<select name="job" value={job} onChange={event=>{
+      const next=event.target.value as WorkerJob;
+      setJob(next);setTasks(workerPresets[next]);
+    }}>{Object.entries(jobs).map(([key,label])=><option key={key} value={key}>{tr(label)}</option>)}</select></label>
+    <fieldset className="stack worker-tasks"><legend>{tr("Module access")}</legend>{workerTasks.map(task=><label className="row" key={task}>
+      <input type="checkbox" name="tasks" value={task} checked={tasks.includes(task)} onChange={event=>setTasks(event.target.checked?[...tasks,task]:tasks.filter(item=>item!==task))}/>
+      {tr(taskLabels[task])}</label>)}</fieldset>
+  </>;
+}
+
+export function Manage({session,stores,mode,item,initialStore='main',online,staffId,onStore,onStaff}:{session:Session;stores:Store[];products:Product[];mode:'item'|'manage'|'staff';item?:Product;initialStore?:string;online:boolean;staffId?:string;onStore?:(id:string)=>void;onStaff?:(id:string)=>void}){
   const task=useTask();
   const [notice,setNotice]=useState('');
   const configuredVat=item?.vatRateBps;
   const [vatChoice,setVatChoice]=useState(()=>configuredVat===undefined?'':configuredVat===0?'0':
     tunisiaVatRates.some(rate=>rate*100===configuredVat)?String(configuredVat/100):'custom');
   const {bid,business}=session;
+  const [nameInput,setNameInput]=useState(item?.name??'');
+  const [referenceInput,setReferenceInput]=useState(item?.reference??'');
+  const [priceInput,setPriceInput]=useState(item?.price?(item.price/10**business.exponent).toFixed(business.exponent):'');
+  const [image,setImage]=useState(item?.image??'');
+  const [uploading,setUploading]=useState(false);
+  const [added,setAdded]=useState(0);
   const [supplier,setSupplier]=useState(item?undefined:'');
   useEffect(()=>{
     if(!item)return;
@@ -28,9 +54,10 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
     });
   },[bid,item?.id]);
   const [staff,setStaff]=useState<Cashier[]>();
+  const [managementForm,setManagementForm]=useState<'store'|'worker'>();
   const selected=staff?.find(cashier=>cashier.id===staffId);
   useEffect(()=>{
-    if(mode!=='manage')return;
+    if(mode!=='staff')return;
     return onSnapshot(collection(db,'businesses',bid,'members'),snapshot=>
       setStaff(snapshot.docs.map(d=>({id:d.id,...d.data()} as Cashier)).filter(m=>m.role==='cashier')));
   },[bid,mode]);
@@ -42,26 +69,47 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
     void task.run(async()=>{
       setNotice('');
       setNotice(await action(data));
-      if(!item&&!staffId){form.reset();setVatChoice('');}
+      if(!item&&!staffId){form.reset();setVatChoice('');if(mode==='item'){setNameInput('');setReferenceInput('');setPriceInput('');setImage('');setAdded(count=>count+1);}}
     });
   }
   const value=(data:FormData,name:string)=>String(data.get(name)??'').trim();
+  async function chooseImage(file:File){
+    setUploading(true);setNotice('');
+    try{
+      const token=await session.user.getIdToken();
+      const url=await uploadItemImage(file,token,bid);
+      setImage(url);setNotice('Image uploaded.');
+    }catch(error){setNotice(error instanceof Error?error.message:'The image upload failed.');}
+    finally{setUploading(false);}
+  }
   const locationField=(initial=initialStore)=> <label>{tr("Store")}<select name="store" defaultValue={initial}>{locations.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>;
   async function addItem(data:FormData) {
     const field=(name:string)=>value(data,name);
     const supply=field('supplier');
     const rate=field('vatChoice');
+    const reference=field('reference');
+    if(reference.length>120)throw Error('Reference: maximum 120 characters.');
     if(!rate&&!item)throw Error('Choose a TVA rate.');
-    const vat=rate?{vatRateBps:parseVatRate(rate==='custom'?field('customVat'):rate)}:{};
     if(item){
+      const vat=rate?{vatRateBps:parseVatRate(rate==='custom'?field('customVat'):rate)}:{};
       const ref=storeDoc(db,bid,'products',item.id);
-      const price=parseMoney(field('price'),business.exponent),name=field('name');
+      const price=parseMoney(field('price'),business.exponent),name=field('name'),barcode=field('barcode');
       if(!name||price<1||price>100_000_000)throw Error('Enter an item name and a valid selling price.');
+      if(barcode&&!/^[A-Za-z0-9_-]{1,80}$/.test(barcode))throw Error('Use 1 to 80 letters, digits, hyphens or underscores for the barcode.');
       await runTransaction(db,async t=>{
         const latest=(await t.get(ref)).data();
         if(latest?.version!==item.version)throw Error('The item changed. Reopen it and try again.');
+        const previous=String(latest?.barcode??'');
+        const changed=barcode.toLowerCase()!==previous.toLowerCase();
+        const codeRef=changed&&barcode?storeDoc(db,bid,'barcodes',barcode.toLowerCase()):undefined;
+        const oldRef=changed&&previous?storeDoc(db,bid,'barcodes',previous.toLowerCase()):undefined;
+        const existing=codeRef?await t.get(codeRef):undefined;
+        const old=oldRef?await t.get(oldRef):undefined;
+        if(existing?.exists()&&existing.data()?.product!==item.id)throw Error('This barcode already belongs to another item.');
         const active=data.get('active')==='on';
-        t.update(ref,{name,category:field('category'),price,...vat,active,version:item.version+1});
+        if(codeRef)t.set(codeRef,{product:item.id});
+        if(oldRef&&old?.exists()&&old.data()?.product===item.id)t.delete(oldRef);
+        t.update(ref,{name,reference,barcode,category:field('category'),price,...vat,active,image,version:item.version+1});
         t.set(storeDoc(db,bid,'productPrivate',item.id),{supplier:supply});
         const event=activity(db,bid,session.user.uid,active===item.active?'Item edited':active?'Item restored':'Item archived',name);
         t.set(...event);
@@ -69,24 +117,9 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
       });
       return 'Item updated.';
     }
-    const sku=crypto.randomUUID().toUpperCase();
-    const id='sku_'+sku;
-    const product=storeDoc(db,bid,'products',id);
-    const batch=writeBatch(db);
-    const price=parseMoney(field('price'),business.exponent);
-    if(price<1||price>100_000_000)throw Error('Enter a selling price in range.');
-    const name=field('name');
-    if(!name)throw Error('Enter the item name.');
-    batch.set(product,{name,sku,barcode:'',category:field('category'),unit:'each',price,...vat,active:true,version:1});
-    if(supply)batch.set(storeDoc(db,bid,'productPrivate',id),{supplier:supply});
-    const store=field('store');
-    const unitCost=parseUnitCost(field('unitCost'),business.exponent);
-    if(unitCost===undefined)throw Error('Enter the purchase price per unit.');
-    const costRef=crypto.randomUUID();
-    batch.set(storeDoc(db,bid,'stockCosts',costRef),{store,product:id,unitCost});
-    batch.set(stockDoc(db,bid,store,id),{quantity:Number(field('quantity')),threshold:Number(field('threshold')),version:1,costRef});
-    batch.set(...activity(db,bid,session.user.uid,'Item added',name,store,Number(field('quantity'))));
-    await batch.commit();
+    const entry=stockEntry([field('name'),field('category'),supply,field('price'),field('unitCost'),
+      rate==='custom'?field('customVat'):rate,field('quantity'),field('threshold'),field('barcode'),reference],business.exponent);
+    await addStockEntry(db,bid,session.user.uid,field('store'),{...entry,image});
     return 'Item added.';
   }
   async function addCashier(data:FormData){
@@ -108,7 +141,7 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
       try{
         await runTransaction(db,async t=>{
           if((await t.get(target)).exists())throw Error('This account already belongs to this business.');
-          t.set(target,{email,name:value(data,'name'),active:true,role:'cashier',register:value(data,'register'),store:value(data,'store'),tasks:data.getAll('tasks')});
+          t.set(target,{email,name:value(data,'name'),active:true,role:'cashier',job:value(data,'job'),register:value(data,'register'),store:value(data,'store'),tasks:data.getAll('tasks')});
           t.set(...activity(db,bid,session.user.uid,'Cashier added',value(data,'name')||email,value(data,'store')));
         });
       }catch(e){
@@ -127,7 +160,7 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
     const name=value(data,'name');
     if(!name)throw Error('Enter the cashier name.');
     const batch=writeBatch(db);
-    batch.update(ref,{name,store:value(data,'store'),register:value(data,'register'),tasks:data.getAll('tasks')});
+    batch.update(ref,{name,job:value(data,'job'),store:value(data,'store'),register:value(data,'register'),tasks:data.getAll('tasks')});
     batch.set(...activity(db,bid,session.user.uid,'Cashier details updated',name,value(data,'store')));
     await batch.commit();
     return 'Cashier details updated.';
@@ -146,20 +179,20 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
     if(!result.ok)throw Error(response.error??'Cashier sign-in details could not be updated.');
     return 'Cashier sign-in details updated.';
   }
-  if(staffId)return <div className="stack">
-    <h1>{selected?.name||selected?.email||tr("Worker access")}</h1>
+  if(staffId)return <div className="module-page">
+    <div className="module-heading"><h1>{selected?.name||selected?.email||tr("Worker access")}</h1></div>
     {task.message&&<p role="alert" className="error">{tr(task.message)}</p>}
     {notice&&<p role="status" className="ok">{tr(notice)}</p>}
     {selected?<div className="management-grid">
-      <form key={selected.id} className="panel stack" onSubmit={e=>submit(e,saveCashier)}>
+      <form key={selected.id} className="panel module-card" onSubmit={e=>submit(e,saveCashier)}>
         <h2>{tr("Worker details")}</h2>
         <label>{tr("Worker name")}<input name="name" maxLength={100} defaultValue={selected.name} required/></label>
         {locationField(selected.store??'main')}
         <label>{tr("Register ID")}<input name="register" maxLength={32} pattern="[A-Za-z0-9_\-]+" defaultValue={selected.register} required/></label>
-        <fieldset className="stack worker-tasks"><legend>{tr("Assigned tasks")}</legend>{workerTasks.map(name=><label className="row" key={name}><input type="checkbox" name="tasks" value={name} defaultChecked={(selected.tasks??workerTasks).includes(name)}/>{tr(taskLabels[name])}</label>)}</fieldset>
+        <WorkerPermissions member={selected}/>
         <button className="primary" disabled={!online||task.busy}>{tr("Save worker")}</button>
       </form>
-      <section className="panel stack">
+      <section className="panel module-card">
         <h2>{tr("Worker access")}</h2>
         <p>{tr(selected.active?"Active":"Disabled")}</p>
         <button disabled={!online||task.busy} onClick={()=>void task.run(async()=>{
@@ -172,7 +205,7 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
           setNotice(selected.active?'Cashier access disabled.':'Cashier access restored.');
         })}>{tr(selected.active?"Disable access":"Restore access")}</button>
       </section>
-      {!usingEmulators&&<form className="panel stack" onSubmit={e=>{
+      {!usingEmulators&&<form className="panel module-card" onSubmit={e=>{
         e.preventDefault();
         const form=e.currentTarget;
         const data=new FormData(form);
@@ -182,21 +215,39 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
         <p className="quiet">{selected.email}</p>
         <label>{tr("New email")}<input type="email" name="email" maxLength={254} autoComplete="off"/></label>
         <label>{tr("New password")}<input type="password" name="password" minLength={8} maxLength={128} autoComplete="new-password"/></label>
-        <button className="primary" disabled={!online||task.busy}>{tr("Update sign-in")}</button>
+        <div className="module-actions">
+          <button className="primary" disabled={!online||task.busy}>{tr("Update sign-in")}</button>
+          {selected.email&&<button type="button" disabled={!online||task.busy} onClick={()=>void task.run(async()=>{
+            await sendPasswordResetEmail(auth,selected.email!);setNotice('Password reset email sent.');
+          })}>{tr("Send password reset")}</button>}
+        </div>
       </form>}
     </div>:<p role="status">{tr(staff?"Cashier unavailable.":"Loading cashier…")}</p>}
   </div>;
-  return <div className="stack"><h1>{mode==='item'?(item?'Edit item':'Add item'):'Stores and staff'}</h1>
+  return <div className="module-page"><div className="module-heading"><h1>{tr(mode==='item'?(item?'Edit item':'Add item'):mode==='staff'?'Workers':'Stores')}</h1>
+    {mode==='staff'&&<a className="module-inline supplier-shortcut" href="#/suppliers"><Icon name="stock"/> {tr("Manage suppliers")}</a>}</div>
     {task.message&&<p role="alert" className="error">{tr(task.message)}</p>}{notice&&<p role="status" className="ok">{tr(notice)}</p>}
-    <div className={mode==='item'?'item-editor':'management-grid'}>
-    {mode==='item'?<form className="panel stack item-form" onSubmit={e=>submit(e,addItem)}>
+    <div className={mode==='item'?'item-editor':'stack management-directory'}>
+    {mode==='item'?<form className="panel module-card module-form item-form" onSubmit={e=>submit(e,addItem)}>
       <fieldset><legend>{tr("Item details")}</legend><div className="item-fields">
-        <label className="item-name">{tr("Item name")}<input name="name" maxLength={120} defaultValue={item?.name} required/></label>
+        <label className="item-name">{tr("Item name")}<input name="name" maxLength={120} value={nameInput} onChange={event=>setNameInput(event.target.value)} required/></label>
+        <label>{tr("Reference")}<input name="reference" maxLength={120} value={referenceInput} onChange={event=>setReferenceInput(event.target.value)} placeholder={tr('Optional item reference')}/></label>
         <label>{tr("Category")}<input name="category" maxLength={80} defaultValue={item?.category}/></label>
-        <label>{tr("Supplier name")}<input name="supplier" maxLength={120} key={supplier===undefined?'loading':'supplier'} defaultValue={supplier} disabled={supplier===undefined}/></label>
+        <BarcodeField key={added} initial={item?.barcode} bid={bid} business={business} storeName={locations.find(store=>store.id===initialStore)?.name} itemName={nameInput} priceLabel={priceInput.trim()?priceInput.trim()+' '+business.currency:''} reference={referenceInput}/>
+        <div className="item-image-field">
+          <ItemImage className="item-upload-preview" src={image} alt={nameInput}/>
+          <div className="stack item-image-controls">
+            <label>{tr("Item image")}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={uploading||task.busy} onChange={event=>{
+              const file=event.target.files?.[0];event.target.value='';if(file)void chooseImage(file);
+            }}/></label>
+            {image&&<button type="button" onClick={()=>setImage('')}>{tr("Remove image")}</button>}
+            {uploading&&<small>{tr("Uploading image…")}</small>}
+          </div>
+        </div>
+        <SupplierInput bid={bid} key={supplier===undefined?'loading':'supplier'} value={supplier} disabled={supplier===undefined}/>
       </div></fieldset>
       <fieldset><legend>{tr("Pricing and TVA")}</legend><div className="item-fields">
-        <label>{tr("Selling price (TTC)")} ({business.currency})<input name="price" inputMode="decimal" defaultValue={item?(item.price/10**business.exponent).toFixed(business.exponent):undefined} required/></label>
+        <label>{tr("Selling price (TTC)")} ({business.currency})<input name="price" inputMode="decimal" value={priceInput} onChange={event=>setPriceInput(event.target.value)} required/></label>
         <label>{tr("TVA rate")}<select name="vatChoice" value={vatChoice} onChange={e=>setVatChoice(e.target.value)} required={!item}>
           <option value="" disabled>{tr(item?"TVA unconfigured":"Choose a TVA rate.")}</option>
           <option value="0">{tr("No TVA")}</option>
@@ -210,11 +261,12 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
         <label>{tr("Purchase price per unit")} ({business.currency})<input name="unitCost" inputMode="decimal" required/></label>
         <p className="quiet">{tr("Exclude only the supplier TVA your business can recover.")}</p>
       </div>}</fieldset>
-      {item?<label className="row"><input type="checkbox" name="active" defaultChecked={item.active}/> {tr("Active item (uncheck to archive)")}</label>:<fieldset><legend>{tr("Opening stock")}</legend><div className="item-fields">{locationField()}<label>{tr("Opening quantity")}<input name="quantity" type="number" min="0" max="1000000" step="1" defaultValue="0" required/></label><label>{tr("Low-stock threshold")}<input name="threshold" type="number" min="0" max="1000000" step="1" defaultValue="2" required/></label></div></fieldset>}
-      <button className="primary" disabled={!online||task.busy||supplier===undefined}>{item?tr("Save item"):tr("Add item")}</button>
+      {item?<label className="row"><input type="checkbox" name="active" defaultChecked={item.active||!item.name||!item.price}/> {tr("Active item (uncheck to archive)")}</label>:<fieldset><legend>{tr("Opening stock")}</legend><div className="item-fields">{locationField()}<label>{tr("Opening quantity")}<input name="quantity" type="number" min="0" max="1000000" step="1" defaultValue="0" required/></label><label>{tr("Low-stock threshold")}<input name="threshold" type="number" min="0" max="1000000" step="1" defaultValue="2" required/></label></div></fieldset>}
+      <button className="primary" disabled={!online||task.busy||uploading||supplier===undefined}>{item?tr("Save item"):tr("Add item")}</button>
     </form>:<>
-      <section className="panel stack"><h2>{tr("Stores")}</h2><div className="lines">{locations.map(location=><button className="list-button" key={location.id} onClick={()=>onStore?.(location.id)}><strong>{location.name}</strong><span className="quiet">{tr("Overview")}</span></button>)}</div></section>
-      <form className="panel stack" onSubmit={e=>submit(e,async data=>{
+      {mode==='manage'&&<section className="panel module-card"><div className="row between wrap"><div className="module-card-heading"><Icon name="stores"/><h2>{tr("Store directory")}</h2></div>
+        <button className="module-inline" type="button" aria-expanded={managementForm==='store'} onClick={()=>setManagementForm(managementForm==='store'?undefined:'store')}><Icon name="plus"/>{tr("Add store")}</button></div>
+      {managementForm==='store'&&<form className="module-detail stack" onSubmit={e=>submit(e,async data=>{
         const name=value(data,'name');
         if(!name)throw Error('Enter the store name.');
         const batch=writeBatch(db);
@@ -222,21 +274,31 @@ export function Manage({session,stores,products,mode,item,initialStore='main',on
         batch.set(storeDoc(db,bid,'stores',store),{name});
         batch.set(...activity(db,bid,session.user.uid,'Store added',name,store));
         await batch.commit();
+        setManagementForm(undefined);
         return 'Store added.';
       })}><h2>{tr("Add store")}</h2><label>{tr("Store name")}<input name="name" maxLength={100} required/></label><button className="primary" disabled={!online||task.busy}>{tr("Add store")}</button></form>
-      <form className="panel stack" onSubmit={e=>submit(e,addCashier)}><h2>{tr("Add worker")}</h2>{locationField()}
+      }<div className="lines">{locations.map(location=><button className="list-button" key={location.id} onClick={()=>onStore?.(location.id)}>
+        <strong>{location.name}</strong><span className="quiet module-row-value">{tr("Overview")}<Icon name="chevron"/></span></button>)}</div></section>}
+      {mode==='staff'&&<><section className="module-metrics" aria-label={tr("Key metrics")}>
+        {Object.entries(jobs).map(([key,label])=><article className="panel module-metric" key={key}><span className="module-icon"><Icon name="workers"/></span><span>{tr(label)}</span><strong>{staff?.filter(row=>row.active&&(row.job??'cashier')===key).length??'—'}</strong></article>)}
+        <article className="panel module-metric"><span className="module-icon"><Icon name="history"/></span><span>{tr("Disabled")}</span><strong>{staff?.filter(row=>!row.active).length??'—'}</strong></article>
+      </section>
+      <section className="panel module-card"><div className="row between wrap"><div className="module-card-heading"><Icon name="workers"/><h2>{tr("Worker access")}</h2></div>
+        <button type="button" className="module-inline" aria-expanded={managementForm==='worker'} onClick={()=>setManagementForm(managementForm==='worker'?undefined:'worker')}><Icon name="plus"/>{tr("Add worker")}</button></div>
+      {managementForm==='worker'&&<form className="module-detail stack" onSubmit={e=>submit(e,async fields=>{const result=await addCashier(fields);setManagementForm(undefined);return result;})}><h2>{tr("Add worker")}</h2><div className="item-fields">{locationField()}
         <label>{tr("Worker name")}<input name="name" maxLength={100} required/></label>
         <label>{tr("Register ID")}<input name="register" maxLength={32} pattern="[A-Za-z0-9_\-]+" required/></label>
         <label>{tr("Email")}<input name="email" type="email" autoComplete="off" required/></label>
-        <label>{tr("Initial password")}<input name="password" type="password" autoComplete="new-password" minLength={12} required/></label>
-        <fieldset className="stack worker-tasks"><legend>{tr("Assigned tasks")}</legend>{workerTasks.map(name=><label className="row" key={name}><input type="checkbox" name="tasks" value={name} defaultChecked/>{tr(taskLabels[name])}</label>)}</fieldset>
+        <label>{tr("Initial password")}<input name="password" type="password" autoComplete="new-password" minLength={12} required/></label></div>
+        <WorkerPermissions/>
         <button className="primary" disabled={!online||task.busy}>{tr("Add worker")}</button>
-      </form>
-      <section className="panel stack"><h2>{tr("Worker access")}</h2>{staff?.length===0&&<p className="quiet">{tr("No workers yet.")}</p>}
+      </form>}
+      {staff?.length===0&&<p className="empty">{tr("No workers yet.")}</p>}
+        <div className="lines">
         {staff?.map(m=><button key={m.id} className="list-button" onClick={()=>onStaff?.(m.id)}>
-          <span><strong>{m.name||m.email||m.id}</strong><br/><small>{locations.find(s=>s.id===(m.store??'main'))?.name}</small></span>
-          <small>{tr(m.active?"Active":"Disabled")}</small>
-        </button>)}</section>
+          <span><strong>{m.name||m.email||m.id}</strong><br/><small>{tr(jobs[m.job??'cashier'])} · {locations.find(s=>s.id===(m.store??'main'))?.name}</small></span>
+          <span className="module-row-value"><small>{tr(m.active?"Active":"Disabled")}</small><Icon name="chevron"/></span>
+        </button>)}</div></section></>}
 
     </>}
     </div></div>;

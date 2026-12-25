@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" role="img" aria-label="No item image">
+  <rect width="240" height="180" fill="#edf3f0"/>
+  <rect x="18" y="18" width="204" height="144" rx="18" fill="#ffffff" stroke="#cbd9d3" stroke-width="3" stroke-dasharray="10 8"/>
+  <g fill="none" stroke="#7a9188" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="68" y="58" width="104" height="72" rx="10"/>
+    <circle cx="96" cy="82" r="9"/>
+    <path d="M74 122l28-28 20 20 16-14 28 26"/>
+  </g>
+  <text x="120" y="152" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#7a9188">ORDO</text>
+</svg>

@@ -1,0 +1,9 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // The Website Worker performs all reads and writes with its separate service identity.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

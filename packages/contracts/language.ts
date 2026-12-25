@@ -74,6 +74,7 @@ Email|Adresse e-mail
 Password|Mot de passe
 Sign in|Se connecter
 Sign out|Se déconnecter
+Open workspace|Ouvrir l’espace
 Reset password|Réinitialiser le mot de passe
 Loading workspace…|Chargement de l’espace de travail…
 Live|En ligne
@@ -257,6 +258,7 @@ Restore access|Rétablir l’accès
 Disabled|Désactivé
 Item name|Nom de l’article
 Enter the purchase price per unit.|Saisissez le prix d’achat unitaire.
+Incomplete|Incomplet
 Barcode|Code-barres
 Category|Catégorie
 Selling price|Prix de vente
@@ -295,6 +297,40 @@ Opening stock|Stock initial
 Advanced and notifications|Mode avancé et notifications
 Manufacturing|Fabrication
 Stock sections|Sections du stock
+Workers|Personnel
+Worker role|Fonction
+Manager|Responsable
+Manufacturer|Opérateur de fabrication
+Post production at assigned store|Enregistrer la production du magasin affecté
+Manage suppliers|Gérer les fournisseurs
+Supplier directory|Répertoire des fournisseurs
+Search suppliers|Rechercher des fournisseurs
+No suppliers yet.|Aucun fournisseur.
+Add supplier|Ajouter un fournisseur
+Save supplier|Enregistrer le fournisseur
+Archive supplier|Archiver le fournisseur
+Restore supplier|Réactiver le fournisseur
+Supplier details|Coordonnées du fournisseur
+Store directory|Répertoire des magasins
+Waste per operation|Pertes par opération
+Waste rate|Taux de pertes
+Runs to review|Lots à contrôler
+Cost-weighted waste. Review starts at|Pertes pondérées par le coût. Seuil de contrôle
+Typical|Médiane
+Review|À contrôler
+Pieces|Pièces
+Rolls|Rouleaux
+Boxes|Boîtes
+Bags|Sacs
+Custom unit|Unité personnalisée
+Custom unit name|Nom de l’unité personnalisée
+Open menu|Ouvrir le menu
+Close menu|Fermer le menu
+Workspace menu|Menu de l’espace de travail
+Convert to receipt|Transformer en reçu
+Converted to a receipt.|Transformé en reçu.
+Confirm and open receipt|Confirmer et ouvrir le reçu
+Enter the amount actually received. Confirming deducts the items from stock.|Indiquez le montant réellement encaissé. La confirmation déduit les articles du stock.
 Manufacture|Fabriquer
 Add|Ajouter
 Low-stock alerts|Alertes de stock bas
@@ -396,5 +432,175 @@ Connection lost. Reconnect and retry.|Connexion interrompue. Reconnectez-vous et
 Sign-in could not be completed. Check your email and password.|Connexion impossible. Vérifiez votre adresse e-mail et votre mot de passe.
 The service could not complete the operation. Retry when connected.|Le service n’a pas pu terminer l’opération. Réessayez après reconnexion.
 The operation could not be completed.|L’opération n’a pas pu aboutir.
+Item discount|Remise sur la ligne
+Basket discount|Remise sur le panier
+Subtotal before basket discount|Sous-total avant remise sur le panier
+Discount|Remise
+Discount type|Type de remise
+Percent|Pourcentage
+Enter a discount between 0% and 100%.|Saisissez une remise comprise entre 0 % et 100 %.
+Item discount exceeds the line amount.|La remise dépasse le montant de la ligne.
+Basket discount exceeds the subtotal.|La remise sur le panier dépasse le sous-total.
+Sales and receipts|Ventes et reçus
+Module access|Accès aux modules
+No modules have been assigned to this account.|Aucun module n’est attribué à ce compte.
+Delivery|Livraison
+Delivery worker|Livreur
+New delivery|Nouvelle livraison
+Delivery queue|Livraisons
+My deliveries|Mes livraisons
+Scheduled date|Date prévue
+Linked receipt|Reçu associé
+Select worker|Choisir un employé
+Delivery address|Adresse de livraison
+Assign delivery|Attribuer la livraison
+Give a worker at this store access to Delivery before assigning a delivery.|Autorisez un employé de ce magasin à accéder au module Livraison avant de lui attribuer une livraison.
+Deliveries could not be loaded.|Impossible de charger les livraisons.
+Delivery workers could not be loaded.|Impossible de charger les livreurs.
+No deliveries match these filters.|Aucune livraison ne correspond à ces filtres.
+Loading deliveries…|Chargement des livraisons…
+New delivery assigned|Nouvelle livraison attribuée
+Open Delivery to see your assignment.|Ouvrez le module Livraison pour consulter cette livraison.
+Enable delivery alerts|Activer les alertes de livraison
+This delivery changed. Reload it before updating.|La livraison a été modifiée. Rechargez-la avant de la mettre à jour.
+Pending|En attente
+Out for delivery|En cours de livraison
+Delivered|Livrée
+Cancelled|Annulée
+Start delivery|Démarrer la livraison
+Mark delivered|Marquer comme livrée
+Cancel delivery|Annuler la livraison
+All statuses|Tous les statuts
+Materials out of stock|Matières premières en rupture
+Barcode|Code-barres
+Barcode tools|Outils de code-barres
+Scan barcode|Scanner un code-barres
+Close scanner|Fermer le scanner
+Enter or scan a barcode|Saisissez ou scannez un code-barres
+Use 13 digits with a valid check digit|Utilisez 13 chiffres avec une clé de contrôle valide
+Use uppercase letters, digits or hyphens|Utilisez des majuscules, des chiffres ou des tirets
+Invalid barcode|Code-barres non valide
+Missing name|Nom manquant
+Missing supplier|Fournisseur manquant
+Needs name or price · unavailable in Sales|Nom ou prix manquant · vente impossible
+Missing name or selling price keeps an item out of Sales. Missing supplier shows a warning. Blank costs, TVA, counts and thresholds default to zero.|Sans nom ou prix de vente, l’article est exclu des ventes. Un fournisseur manquant déclenche un avertissement. Les coûts, la TVA, les quantités et les seuils vides valent zéro.
+Export stock CSV|Exporter le stock en CSV
+Exporting…|Export en cours…
+Export failed. Try again.|Échec de l’export. Réessayez.
+Save PDF|Enregistrer le PDF
+Print|Imprimer
+Batch import|Import en lot
+Download template|Télécharger le modèle
+Load CSV|Charger un CSV
+Fill in the template in Excel, keep the header unchanged, and save it as CSV UTF-8.|Remplissez le modèle dans Excel sans modifier l’en-tête, puis enregistrez-le au format CSV UTF-8.
+Category and supplier are optional. Use 0 for items with no TVA.|La catégorie et le fournisseur sont facultatifs. Saisissez 0 pour les articles sans TVA.
+Use a unit code: each, roll, kg, g, l, ml, m, box, bag, or custom. Supplier is optional. Fill custom_unit only for a custom unit.|Utilisez un code d’unité parmi each, roll, kg, g, l, ml, m, box, bag ou custom. Le fournisseur est facultatif. Renseignez custom_unit uniquement avec custom.
+Fix the rows below in Excel and load the CSV again. No rows were imported.|Corrigez les lignes ci-dessous dans Excel, puis rechargez le CSV. Aucune ligne n’a été importée.
+The header must match the ORDO template. Keep its column names and order.|L’en-tête doit correspondre au modèle ORDO. Conservez le nom et l’ordre des colonnes.
+Save the file as CSV UTF-8 in Excel and load it again.|Enregistrez le fichier au format CSV UTF-8 dans Excel, puis chargez-le de nouveau.
+Use the same number of columns as the template.|Gardez le même nombre de colonnes que dans le modèle.
+Add at least one item below the header and load the file again.|Ajoutez au moins un article sous l’en-tête, puis chargez à nouveau le fichier.
+rows ready to import|lignes prêtes à importer
+Import rows|Importer les lignes
+Rows processed|Lignes traitées
+Rows added|Lignes ajoutées
+Already imported|Déjà importées
+Import stopped at line|Import arrêté à la ligne
+Reload the same CSV to retry. Previously imported rows will be skipped.|Rechargez le même CSV pour réessayer. Les lignes déjà importées seront ignorées.
+Bill format|Format de facture
+Bill creation studio|Studio de création de facture
+Open bill studio|Ouvrir le studio de facture
+Default bill format|Format de facture par défaut
+Small|Petit
+Medium|Moyen
+Large|Grand
+Print label|Imprimer l’étiquette
+Scanning… point the camera at a label.|Scan en cours… pointez la caméra vers une étiquette.
+Label recognized. Ready for the next one.|Étiquette reconnue. Prêt pour la suivante.
+Label not recognized. Keep scanning…|Étiquette non reconnue. Continuez le scan…
+Design the printed bill for each format. Changes apply to new printouts immediately after saving.|Concevez la facture imprimée pour chaque format. Les modifications s’appliquent aux nouvelles impressions après l’enregistrement.
+Elements|Éléments
+Select an element to edit it. Drag elements on the bill to move them.|Sélectionnez un élément pour le modifier. Faites-le glisser sur la facture pour le déplacer.
+Add element|Ajouter un élément
+Template name|Nom du modèle
+Reset to default|Réinitialiser par défaut
+Save bill format|Enregistrer le format de facture
+Bill format saved.|Format de facture enregistré.
+Unsaved changes|Modifications non enregistrées
+The receipt logo from Business settings is used automatically by the Logo element.|Le logo configuré dans les paramètres de l’entreprise est utilisé automatiquement par l’élément Logo.
+Design settings|Paramètres de design
+Element type|Type d’élément
+Text|Texte
+Tokens: {business} {store} {receipt} {date} {customer} {total} {paid} {register}|Variables : {business} {store} {receipt} {date} {customer} {total} {paid} {register}
+X (mm)|X (mm)
+Y (mm)|Y (mm)
+Width (mm)|Largeur (mm)
+Font size (pt)|Taille de police (pt)
+Alignment|Alignement
+Left|Gauche
+Center|Centrer
+Right|Droite
+Element color|Couleur de l’élément
+Bold|Gras
+Visible|Visible
+Hidden|Masqué
+Use theme text color|Utiliser la couleur du thème
+Duplicate|Dupliquer
+Delete element|Supprimer l’élément
+Theme|Thème
+Accent color|Couleur d’accent
+Text color|Couleur du texte
+Background|Arrière-plan
+Font|Police
+Sans serif|Sans empattement
+Serif|Empattement
+Monospace|Monospace
+Outer border|Bordure extérieure
+Classic|Classique
+Minimal|Minimal
+Elegant|Élégant
+Mono|Mono
+Business name|Nom de l’entreprise
+Store line|Ligne du magasin
+Receipt reference|Référence du reçu
+Customer|Client
+Items table|Tableau des articles
+Totals|Totaux
+Payment details|Détails du paiement
+Custom text|Texte personnalisé
+Divider line|Ligne de séparation
+Only owners and managers can edit bill formats.|Seuls les propriétaires et les responsables peuvent modifier les formats de facture.
+Customize the printed bill layout, theme and elements for Small, Medium and Large formats.|Personnalisez la mise en page, le thème et les éléments de la facture pour les formats Petit, Moyen et Grand.
+Saving…|Enregistrement…
+Item image|Image de l’article
+Remove image|Retirer l’image
+Uploading image…|Téléversement de l’image…
+Image uploaded.|Image téléversée.
+Reference|Référence
+Ref.|Réf.
+Generated on save|Généré à l’enregistrement
+Optional item reference|Référence facultative de l’article
+Barcode creation studio|Studio de création d’étiquettes
+Open barcode studio|Ouvrir le studio d’étiquettes
+Customize the printed barcode label layout, size, theme and elements. The default label is 40 mm × 30 mm and applies to every item.|Personnalisez la mise en page, la taille, le thème et les éléments des étiquettes code-barres. L’étiquette par défaut mesure 40 mm × 30 mm et s’applique à tous les articles.
+Design the printed barcode label. Changes apply to every label immediately after saving.|Concevez l’étiquette code-barres imprimée. Les modifications s’appliquent à toutes les étiquettes après l’enregistrement.
+Only owners and managers can edit barcode layouts.|Seuls les propriétaires et les responsables peuvent modifier la mise en page des codes-barres.
+Select an element to edit it. Drag elements on the label to move them.|Sélectionnez un élément pour le modifier. Faites-le glisser sur l’étiquette pour le déplacer.
+Label width (mm)|Largeur de l’étiquette (mm)
+Label height (mm)|Hauteur de l’étiquette (mm)
+Barcode height (mm)|Hauteur du code-barres (mm)
+Barcode layout saved.|Mise en page du code-barres enregistrée.
+Barcode layout could not be saved.|Impossible d’enregistrer la mise en page du code-barres.
+Save barcode layout|Enregistrer la mise en page du code-barres
+Click the pen on any barcode label to edit its layout. The default label size is 40 mm × 30 mm.|Cliquez sur le stylo d’une étiquette code-barres pour modifier sa mise en page. La taille par défaut est 40 mm × 30 mm.
+Tokens: {name} {price} {code} {reference} {business} {store}|Variables : {name} {price} {code} {reference} {business} {store}
+Drag|Glisser
+This barcode already belongs to another item.|Ce code-barres appartient déjà à un autre article.
+Logo height (mm)|Hauteur du logo (mm)
+Select an element to change its text, position, size and style.|Sélectionnez un élément pour modifier son texte, sa position, sa taille et son style.
+Edit barcode layout|Modifier la mise en page du code-barres
+Price|Prix
+Code numbers|Chiffres du code
+Item reference|Référence de l’article
 `.trim().split('\n').map(line=>line.split('|')));
 export const tr=(text:string)=>selected==='fr'?(french[text]??text):text;

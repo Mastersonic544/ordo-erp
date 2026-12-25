@@ -1,0 +1,52 @@
+import {useState} from 'react';
+import {getDocFromServer} from 'firebase/firestore';
+import {db} from '../../../packages/contracts/ui';
+import {storeDoc,type Product,type Stock} from '../../../packages/contracts/model';
+import {stockHeaders} from '../../../packages/contracts/inventory';
+import {tr} from '../../../packages/contracts/language';
+
+function cell(value:string|number){
+  let text=String(value);
+  if(/^[\s]*[=+@-]/.test(text))text="'"+text;
+  return '"'+text.replaceAll('"','""')+'"';
+}
+export function StockExport({products,stocks,suppliers,bid,exponent,ready}:{
+  products:Product[];stocks:Stock[];suppliers?:Map<string,string>;bid:string;exponent:number;ready:boolean;
+}){
+  const [busy,setBusy]=useState(false),[error,setError]=useState(false);
+  async function download(){
+    if(!suppliers)return;
+    setBusy(true);setError(false);
+    try{
+      const comma=(1.1).toLocaleString().includes(','),separator=comma?';':',';
+      const decimal=(n:number,digits:number)=>n.toFixed(digits).replace('.',comma?',':'.');
+      const amount=(n:number)=>decimal(n/10**exponent,exponent);
+      const inventory=new Map(stocks.map(s=>[s.id,s]));
+      const lines=[stockHeaders.join(separator)];
+      for(let i=0;i<products.length;i+=12){
+        lines.push(...await Promise.all(products.slice(i,i+12).map(async p=>{
+          const s=inventory.get(p.id);
+          const cost=s?.costRef?(await getDocFromServer(storeDoc(db,bid,'stockCosts',s.costRef))).data()?.unitCost:undefined;
+          const fields=[p.name,p.category,suppliers.get(p.id)??'',p.price?amount(p.price):'',cost==null?'':amount(cost),
+            decimal((p.vatRateBps??0)/100,2),s?.quantity??'',s?.threshold??''].map(cell);
+          // Only literal digits may enter an Excel text expression.
+          for(const code of [p.barcode,p.reference??''])fields.push(/^\d+$/.test(code)?'"=""'+code+'"""':cell(code));
+          return fields.join(separator);
+        })));
+      }
+      const csv='\uFEFF'+lines.join('\r\n')+'\r\n';
+      const phone=(window as Window&{OrdoPhone?:{saveCsv?:(name:string,data:string)=>void}}).OrdoPhone;
+      if(phone?.saveCsv&&csv.length<=8000000)phone.saveCsv('ordo-stock.csv',csv);
+      else{
+        if(navigator.share&&/Android|iPhone|iPad/i.test(navigator.userAgent)){
+          const files=[new File([csv],'ordo-stock.csv',{type:'text/csv'})];
+          if(navigator.canShare?.({files})){await navigator.share({files});return;}
+        }
+        const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+        const a=document.createElement('a');a.download='ordo-stock.csv';a.href=url;a.click();
+        setTimeout(()=>URL.revokeObjectURL(url),30000);
+      }
+    }catch{setError(true);}finally{setBusy(false);}
+  }
+  return <><button disabled={busy||!ready||!suppliers} onClick={()=>void download()}>{tr(busy?'Exporting…':'Export stock CSV')}</button>{error&&<span role="alert">{tr('Export failed. Try again.')}</span>}</>;
+}

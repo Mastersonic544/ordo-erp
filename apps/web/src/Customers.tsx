@@ -3,12 +3,13 @@ import {collection,onSnapshot,query,where} from 'firebase/firestore';
 import {tr} from '../../../packages/contracts/language';
 import {paidAmount,money,type Payment,type Sale} from '../../../packages/contracts/model';
 import {readCustomerDetails,saveCustomer,watchCustomers,type Customer,type CustomerDetails} from '../../../packages/contracts/customers';
-import {db,Icon,refLabel,time,useTask,type Session} from '../../../packages/contracts/ui';
+import {db,Icon,ownRecords,refLabel,time,useTask,type Session} from '../../../packages/contracts/ui';
 import {MonthlyDocuments} from './MonthlyDocuments';
 
 export function Customers({session,stores,online,onReceipt,initialCustomer=''}:{session:Session;stores:{id:string;name:string}[];online:boolean;onReceipt:(id:string,customer:string)=>void;initialCustomer?:string}){
   const {bid,business}=session;
-  const [store,setStore]=useState(initialCustomer?'all':'main');
+  const owner=session.member.role==='owner',home=session.member.store??'main';
+  const [store,setStore]=useState(!owner?home:initialCustomer?'all':'main');
   const [directory,setDirectory]=useState<Customer[]>([]);
   const [sales,setSales]=useState<Sale[]>();
   const [payments,setPayments]=useState<Payment[]>();
@@ -29,17 +30,17 @@ export function Customers({session,stores,online,onReceipt,initialCustomer=''}:{
     setSales(undefined);setError('');
     const failed=()=>setError('Customer data could not be loaded.');
     const source=collection(db,'businesses',bid,'sales');
-    const scoped=store==='all'?source:query(source,where('store','==',store));
+    const scoped=query(source,...ownRecords(session),...(store==='all'?[]:[where('store','==',store)]));
     const stopSales=onSnapshot(scoped,snapshot=>
       setSales(snapshot.docs.filter(d=>!d.metadata.hasPendingWrites).map(d=>({id:d.id,...d.data()} as Sale)).filter(sale=>!!sale.customerId)),failed);
     return stopSales;
   },[bid,store]);
-  useEffect(()=>watchCustomers(db,bid,'',setDirectory,()=>setError('Customer data could not be loaded.')),[bid]);
-  useEffect(()=>onSnapshot(collection(db,'businesses',bid,'payments'),snapshot=>
+  useEffect(()=>watchCustomers(db,bid,owner?'':home,setDirectory,()=>setError('Customer data could not be loaded.')),[bid]);
+  useEffect(()=>onSnapshot(query(collection(db,'businesses',bid,'payments'),...ownRecords(session)),snapshot=>
     setPayments(snapshot.docs.map(d=>({id:d.id,...d.data()} as Payment))),()=>setError('Customer payments could not be loaded.')),[bid]);
   useEffect(()=>{
     setDetails(undefined);setSaved(false);
-    if(!selected||selected==='new')return;
+    if(!owner||!selected||selected==='new')return;
     let active=true;
     void readCustomerDetails(db,bid,selected).then(data=>{if(active)setDetails(data);},()=>{if(active)setError('Customer details could not be loaded.');});
     return ()=>{active=false;};
@@ -79,11 +80,11 @@ export function Customers({session,stores,online,onReceipt,initialCustomer=''}:{
     <div className="module-heading"><div>{profile&&<button className="flat module-inline" onClick={returnToDirectory}><Icon name="back"/> {tr("All customers")}</button>}
       <h1>{profile?profile.name:tr(selected==='new'?"Add customer":"Customers")}</h1></div>
       <div className="module-actions">{!selected&&<button className="primary" disabled={!online} onClick={()=>{if(store==='all')setStore('main');setSelected('new');}}><Icon name="plus"/> {tr("Add customer")}</button>}
-      {profile&&<button onClick={()=>setEditProfile(!editProfile)} aria-expanded={editProfile}>{tr("Edit profile")}</button>}
+      {profile&&owner&&<button onClick={()=>setEditProfile(!editProfile)} aria-expanded={editProfile}>{tr("Edit profile")}</button>}
       {selected==='new'&&<button onClick={returnToDirectory}>{tr("Cancel")}</button>}</div></div>
     {error&&<p className="error" role="alert">{tr(error)}</p>}
     <div className="panel module-filters"><label>{tr("Store")}<select value={store} onChange={e=>{setStore(e.target.value);setActivityDay('');}}>
-      {selected!=='new'&&<option value="all">{tr("All stores")}</option>}{stores.map(location=><option value={location.id} key={location.id}>{location.name}</option>)}</select></label>
+      {owner&&selected!=='new'&&<option value="all">{tr("All stores")}</option>}{stores.map(location=><option value={location.id} key={location.id}>{location.name}</option>)}</select></label>
       {selected!=='new'&&<label>{tr("Month")}<input type="month" value={period} onChange={e=>{setPeriod(e.target.value);setActivityDay('');}}/></label>}</div>
     {(selected==='new'||editProfile)&&edit&&<>
       {(selected==='new'||details)?<form className="panel module-card module-form" key={selected} onSubmit={e=>{

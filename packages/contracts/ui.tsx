@@ -1,8 +1,9 @@
 import { language,tr } from './language';
-import { useEffect,useRef,useState,type FormEvent } from 'react';
+import { useEffect,useRef,useState,type FormEvent,type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut,type User } from 'firebase/auth';
-import { doc,collection,onSnapshot,query,limit,type Query } from 'firebase/firestore';
-import { app,usingEmulators,storeDoc,items,type Business,type Membership,type Product,type Stock,type Sale,type Payment,type Proposal,type Decision,type Count } from './model';
+import { doc,collection,onSnapshot,query,limit,where,type Query } from 'firebase/firestore';
+import { app,usingEmulators,storeDoc,items,canDo,type Business,type Membership,type Product,type Stock,type Sale,type Payment,type Proposal,type Decision,type Count } from './model';
 import mark from '../../assets/brand/ordo-mark.png?inline';
 
 export const firebase = app();
@@ -15,8 +16,12 @@ export function rememberedBusiness() {
   } catch {return 'atlas';}
 }
 const paths:Record<string,string> = {
+  menu:'M4 6h16 M4 12h16 M4 18h16',
+  close:'M6 6l12 12 M18 6L6 18',
   manufacturing:'M3 21V10l6 4V9l6 4V5h4l2 16z M7 18h1 M11 18h1 M15 18h1',
+  workers:'M3 20v-2a4 4 0 0 1 4-4h5a4 4 0 0 1 4 4v2 M9.5 5a3 3 0 1 0 0 6 3 3 0 1 0 0-6 M19 8a2 2 0 0 1 0 4 M19 15a3 3 0 0 1 2 3v2',
   finances:'M4 6h16v13H4z M4 10h16 M8 15h3 M15 15h2',
+  delivery:'M3 5h11v13H3z M14 9h4l3 4v5h-7 M6 18a2 2 0 1 0 4 0 M15 18a2 2 0 1 0 4 0',
   scrap:'M5 7h14 M9 7V4h6v3 M7 7l1 13h8l1-13 M10 11v5 M14 11v5',
   plus:'M12 5v14 M5 12h14',
   customers:'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 3a4 4 0 1 0 0 8 4 4 0 1 0 0-8',
@@ -30,6 +35,50 @@ const paths:Record<string,string> = {
 };
 export function Icon({name}:{name:string}) {
   return <svg className="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]}/></svg>;
+}
+export function MobileMenu({children}:{children:ReactNode}){
+  const drawer=useRef<HTMLElement>(null);
+  const trigger=useRef<HTMLButtonElement>(null);
+  const closeButton=useRef<HTMLButtonElement>(null);
+  const [opened,setOpened]=useState(false);
+  useEffect(()=>{
+    if(!opened)return;
+    const root=document.getElementById('root');
+    if(root)root.inert=true;
+    const overflow=document.body.style.overflow;
+    document.body.style.overflow='hidden';
+    closeButton.current?.focus();
+    const close=()=>setOpened(false);
+    window.addEventListener('hashchange',close);
+    return ()=>{
+      window.removeEventListener('hashchange',close);
+      if(root)root.inert=false;
+      document.body.style.overflow=overflow;
+      trigger.current?.focus();
+    };
+  },[opened]);
+  return <div className="mobile-menu">
+    <button ref={trigger} type="button" aria-label={tr("Open menu")} aria-haspopup="dialog" aria-expanded={opened}
+      onClick={()=>setOpened(true)}><Icon name="menu"/></button>
+    {opened&&createPortal(<div className="menu-overlay" onClick={event=>{
+      if(event.target===event.currentTarget)setOpened(false);
+    }} onKeyDown={event=>{
+      if(event.key==='Escape'){event.preventDefault();setOpened(false);return;}
+      if(event.key!=='Tab')return;
+      const controls=drawer.current?.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled)');
+      if(!controls?.length)return;
+      const first=controls[0],last=controls[controls.length-1];
+      if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
+      else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
+    }}>
+      <section ref={drawer} className="menu-body" role="dialog" aria-modal="true" aria-label={tr("Workspace menu")}>
+        <div className="row between"><Logo/><button ref={closeButton} type="button" aria-label={tr("Close menu")} onClick={()=>setOpened(false)}><Icon name="close"/></button></div>
+        <div className="menu-links" role="navigation" aria-label={tr("Workspace")} onClick={event=>{
+          if(event.target instanceof Element&&event.target.closest('button'))setOpened(false);
+        }}>{children}</div>
+      </section>
+    </div>,document.body)}
+  </div>;
 }
 export const Logo = () => <span className="logo"><img src={mark} alt=""/>ORDO</span>;
 export function explain(error:unknown) {
@@ -57,8 +106,8 @@ export function useAuth() {
   useEffect(()=>onAuthStateChanged(auth,setUser),[]);
   return user;
 }
-export function SignIn({kind,onTenant}:{kind:string;onTenant:(v:string)=>void}) {
-  const [bid,setBid]=useState('atlas'),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[notice,setNotice]=useState('');
+export function SignIn({kind,onTenant,initialBusiness=rememberedBusiness()}:{kind:string;onTenant:(v:string)=>void;initialBusiness?:string}) {
+  const [bid,setBid]=useState(initialBusiness),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[notice,setNotice]=useState('');
   const task=useTask();
   const submit=(e:FormEvent)=>{e.preventDefault();void task.run(async()=>{
     await firebase.ready;onTenant(bid.trim().toLowerCase());await signInWithEmailAndPassword(auth,email.trim(),password);
@@ -98,16 +147,33 @@ export function useSession(user:User|null|undefined,bid:string,ownerOnly:boolean
   },[member,bid]);
   return {session:user&&business&&member&&!error?{user,bid,member,business}:undefined,error};
 }
-export const SessionWait=({error}:{error:string})=><main className="auth"><section className="stack"><Logo/><p role="status" className={error?'error':''}>{tr(error||'Loading workspace…')}</p><button onClick={()=>void signOut(auth)}>{tr("Sign out")}</button></section></main>;
+export function SessionWait({error,businessId='',onTenant}:{error:string;businessId?:string;onTenant?:(id:string)=>void}){
+  const [bid,setBid]=useState(businessId);
+  const selected=bid.trim().toLowerCase();
+  return <main className="auth"><section className="stack"><Logo/>
+    <p role="status" className={error?'error':''}>{tr(error||'Loading workspace…')}</p>
+    {error&&onTenant&&<form onSubmit={event=>{event.preventDefault();if(selected!==businessId)onTenant(selected);}}>
+      <label>{tr("Business ID")}<input value={bid} onChange={event=>setBid(event.target.value)} required pattern="[a-zA-Z0-9_-]{1,80}"/></label>
+      <button className="primary" disabled={selected===businessId}>{tr("Open workspace")}</button>
+    </form>}
+    <button onClick={()=>void signOut(auth)}>{tr("Sign out")}</button>
+  </section></main>;
+}
+// Security rules let staff list only the records they created, so their queries must say so.
+export const ownRecords=({member,user}:Session)=>member.role==='owner'?[]:[where('actor','==',user.uid)];
 type Feed = {stores:{id:string;name:string}[]; products:Product[]; stocks:Stock[]; sales:Sale[]; payments:Payment[]; approvalRequests:Proposal[]; approvalDecisions:Decision[]; stockCounts:Count[]};
 const blank:Feed={stores:[],products:[],stocks:[],sales:[],payments:[],approvalRequests:[],approvalDecisions:[],stockCounts:[]};
 export function useFeed(session:Session,register=false) {
   const [feed,setFeed]=useState<Feed>(blank),[error,setError]=useState(''),[pending,setPending]=useState(Object.keys(blank).length),[online,setOnline]=useState(navigator.onLine);
   const {bid,member,user}=session;
+  const sell=canDo(member,'sales');
+  const catalog=sell||canDo(member,'quotes')||canDo(member,'manufacturing');
   useEffect(()=>{
     const store=member.store??'main';
     const lists=(Object.keys(blank) as (keyof Feed)[]).filter(name=>
       !['approvalRequests','approvalDecisions'].includes(name) &&
+      (!['sales','payments'].includes(name)||sell) &&
+      (!['products','stocks'].includes(name)||catalog) &&
       (name!=='stockCounts'||!register) && (name!=='stores'||member.role==='owner'));
     setFeed(blank);
     setError('');
@@ -131,7 +197,7 @@ export function useFeed(session:Session,register=false) {
     const network=()=>setOnline(navigator.onLine);
     window.addEventListener('online',network);window.addEventListener('offline',network);
     return ()=>{listeners.forEach(stop=>stop());window.removeEventListener('online',network);window.removeEventListener('offline',network);};
-  },[bid,member.role,member.store,user.uid,register]);
+  },[bid,member.role,member.store,user.uid,register,sell,catalog]);
   return {feed,error,online:online&&pending===0&&!error,loading:online&&pending>0&&!error};
 }
 export const Connectivity=({online,loading}:{online:boolean;loading?:boolean})=>

@@ -1,9 +1,10 @@
 import {useEffect,useState} from 'react';
 import {collection,onSnapshot,query,runTransaction,serverTimestamp,where,type Timestamp} from 'firebase/firestore';
-import {money,parseMoney,paymentChannels,saleLines,storeDoc,type Business,type Payment,type Sale} from '../../../packages/contracts/model';
+import {discountedLineTotal,money,parseMoney,paymentChannels,saleLines,storeDoc,type Business,type Payment,type Sale} from '../../../packages/contracts/model';
 import type {Customer,CustomerDetails} from '../../../packages/contracts/customers';
 import {db,Icon,refLabel,time,useTask,type Session} from '../../../packages/contracts/ui';
 import {tr} from '../../../packages/contracts/language';
+import {deliverPdf,printPage} from '../../../packages/contracts/pdfDelivery';
 
 const issuerLabels={activity:'Activité',address:'Adresse complète',city:'Ville',bank:'CCB / RIB',fiscalId:'Matricule fiscal',phone:'Téléphone',email:'E-mail'} as const;
 type Issuer=Record<keyof typeof issuerLabels,string>;
@@ -102,7 +103,7 @@ export function MonthlyDocuments({session,customer,details,store,sales,payments,
   const opening=sales.filter(row=>day(row.createdAt.toDate(),business.timezone)<start).reduce((sum,row)=>sum+row.total,0)
     -payments.filter(row=>ids.has(row.saleId??row.id)&&day(row.createdAt.toDate(),business.timezone)<start).reduce((sum,row)=>sum+row.amount,0);
   const closing=opening+entries.reduce((sum,row)=>sum+row.total,0)-movements.reduce((sum,row)=>sum+row.amount,0);
-  const lines=entries.flatMap(row=>saleLines(row).map(line=>({quantity:line.quantity,description:line.name,net:line.quantity*line.price-(line.vatAmount??0),vat:line.vatAmount??0})));
+  const lines=entries.flatMap(row=>saleLines(row).map(line=>({quantity:line.quantity,description:line.name,net:discountedLineTotal(line)-(line.vatAmount??0),vat:line.vatAmount??0})));
   let charges:{fodec:number;stamp:number}|undefined;
   try{
     if(fodec.trim()&&stamp.trim())charges={fodec:parseMoney(fodec,business.exponent),stamp:parseMoney(stamp,business.exponent)};
@@ -182,12 +183,7 @@ export function MonthlyDocuments({session,customer,details,store,sales,payments,
       line('Signature');
     }
     const name=(statement?'releve-':'facture-'+invoiceNumber(invoice)+'-')+month+'.pdf';
-    const file=new File([pdf.output('blob')],name,{type:'application/pdf'});
-    if(mode==='share'&&navigator.canShare?.({files:[file]})){
-      await navigator.share({files:[file],title:name});return;
-    }
-    const bridge=(window as Window&{OrdoPhone?:{savePdf:(data:string,name:string)=>void}}).OrdoPhone;
-    if(bridge)bridge.savePdf(pdf.output('datauristring').split(',')[1],name);else pdf.save(name);
+    await deliverPdf(pdf,name,mode);
   }
   if(!details.fiscalId&&!issued.length)return null;
   return <section className="panel module-card"><div className="module-card-heading"><Icon name="quote"/><h2>{tr("Monthly documents")}</h2></div>
@@ -225,10 +221,7 @@ export function MonthlyDocuments({session,customer,details,store,sales,payments,
     {view==='invoice'&&!current&&!issueReady&&<p className="quiet">{tr("Issuing requires complete invoice details and 1–120 sales with recorded TVA.")}</p>}
     <div className="row wrap">
       {view==='invoice'&&!current&&<button className="primary" disabled={!online||task.busy||!issueReady} onClick={()=>void task.run(issue)}>{tr("Issue invoice")}</button>}
-      <button onClick={()=>{
-        const bridge=(window as Window&{OrdoPhone?:{printReceipt:()=>void}}).OrdoPhone;
-        if(bridge)bridge.printReceipt();else window.print();
-      }}>{tr("Print")}</button>
+      <button onClick={printPage}>{tr("Print")}</button>
       <button disabled={task.busy} onClick={()=>void task.run(()=>exportPdf('save'))}>{tr("Save PDF")}</button>
       <button disabled={task.busy} onClick={()=>void task.run(()=>exportPdf('share'))}>{tr("Share PDF")}</button>
     </div></>}
