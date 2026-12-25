@@ -195,3 +195,10 @@ The limit is one SKU per sale. Secure onboarding, invitations, product and thres
 - An open web tab offers to reload when a new version is published.
 - The Windows app is built and installed with `build-windows.cmd`, which reads the Firebase settings of the repository root.
 - Checked with 21 rules tests and in Chrome at 1600 and 390 pixels, in English and French.
+
+## 25 December 2026: offline selling, own server, guides
+
+- 26 tests pass on the Firestore emulator, and the 22 security tests also pass on the self-hosted server.
+- Browser checks on the emulators: owner and cashier sell offline, reload offline, sync, and sign out with sales waiting. On the self-hosted server: setup, worker, sales on two devices, server stopped and restarted, both devices synced, item below zero flagged.
+- Website: every guide and link opens, no overflow at 390 px, scroll lock at five sizes, admin sign-in, lead, account creation and sign-out on emulators.
+- Not checked yet: the Windows installer scripts, the Android 0.3.0 build, Cloudflare Tunnel, and a real Vercel deployment.

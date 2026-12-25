@@ -13,7 +13,7 @@ function encodeFields(data) {
   const fields = {};
   for (const [key, value] of Object.entries(data)) {
     if (value === undefined) continue;
-    if (['createdAt','updatedAt','expiresAt'].includes(key) && typeof value === 'string') fields[key] = { timestampValue: value };
+    if (['createdAt','updatedAt','expiresAt','syncedAt'].includes(key) && typeof value === 'string') fields[key] = { timestampValue: value };
     else fields[key] = encodeValue(value);
   }
   return fields;
@@ -60,6 +60,7 @@ async function adminToken(env) {
 }
 const docName = (env, ...segments) => `projects/${PROJECT(env)}/databases/(default)/documents/${segments.map(encodeURIComponent).join('/')}`;
 async function fsBatchGet(env, paths) {
+  if (env.store) return env.store.batchGet(paths);
   if (!paths.length) return new Map();
   const token = await adminToken(env);
   const reply = await fetch(`${API}/projects/${PROJECT(env)}/databases/(default)/documents:batchGet`, {
@@ -77,6 +78,7 @@ async function fsBatchGet(env, paths) {
   return map;
 }
 async function fsCommit(env, writes) {
+  if (env.store) return env.store.commit(writes);
   const token = await adminToken(env);
   const reply = await fetch(`${API}/projects/${PROJECT(env)}/databases/(default)/documents:commit`, {
     method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -91,6 +93,8 @@ async function fsCommit(env, writes) {
   return reply.json();
 }
 export async function verifyUser(env, request) {
+  // The shop's own server brings its own accounts and database.
+  if (env.store) return env.store.verifyUser(request);
   const authorization = request.headers.get('Authorization') ?? '';
   if (!authorization.startsWith('Bearer ')) throw fail('Sign in to continue.', 401);
   const reply = await fetch(`${IDENTITY}/accounts:lookup?key=${encodeURIComponent(WEB_KEY(env))}`, {
@@ -147,7 +151,11 @@ export async function checkoutRequest(request, env) {
     if (text.length > 500_000) throw fail('Basket is too large.', 413);
     let body;
     try { body = JSON.parse(text); } catch { throw fail('Invalid checkout request.'); }
-    const { bid, basket, method, received, store } = body ?? {};
+    const { bid, basket, method, received, store, soldAt } = body ?? {};
+    // A sale made offline keeps its time and price, and may take stock below zero.
+    const late = soldAt !== undefined;
+    const made = Date.parse(soldAt);
+    if (late && !(made < Date.now() + 86_400_000 && made > Date.now() - 60 * 86_400_000)) throw fail('Check the time of this offline sale.');
     if (!validId(bid) || !basket || !validId(basket.id)) throw fail('Invalid checkout request.');
     const lines = basket?.lines;
     if (!Array.isArray(lines) || !lines.length || lines.length > SERVER_MAX_BASKET_LINES) throw fail('Check the items in this basket.');
@@ -213,6 +221,7 @@ export async function checkoutRequest(request, env) {
     let saleLow = false;
     const stockUpdates = [];
     const now = new Date().toISOString();
+    const createdAt = late ? new Date(made).toISOString() : now;
     for (const [index, line] of lines.entries()) {
       const product = get(docName(env, 'businesses', bid, 'products', line.product)).data;
       const stockPath = saleStore === 'main'
@@ -220,8 +229,8 @@ export async function checkoutRequest(request, env) {
         : docName(env, 'businesses', bid, 'stores', saleStore, 'stocks', line.product);
       const stockDoc = get(stockPath);
       const stock = stockDoc.data;
-      if (!product || product.active !== true || product.price !== line.price || product.version !== line.version) throw fail('Price or product changed. Re-add the item.');
-      if (!stock || !Number.isInteger(line.quantity) || stock.quantity < line.quantity) throw fail('Insufficient current stock.');
+      if (!product || line.version > product.version || (!late && (product.active !== true || product.price !== line.price || product.version !== line.version))) throw fail('Price or product changed. Re-add the item.');
+      if (!stock || !Number.isInteger(line.quantity) || (!late && stock.quantity < line.quantity)) throw fail('Insufficient current stock.');
       const left = stock.quantity - line.quantity;
       const discount = discounts[index];
       const rate = product.vatRateBps;
@@ -265,7 +274,7 @@ export async function checkoutRequest(request, env) {
     const { costRef: unusedCost, vatRateBps: unusedRate, vatAmount: unusedVat, discount: unusedDiscount, ...firstLine } = snapshots[0];
     const saleData = {
       ...firstLine, low: saleLow, lines: snapshots, total, actor: uid, register: member.register, store: saleStore,
-      currency: business.currency, method, received, customer, createdAt: now,
+      currency: business.currency, method, received, customer, createdAt, ...(late ? { syncedAt: now } : {}),
       ...(quoteId ? { quoteId } : {}),
       ...(customerId ? { customerId, customerPhone } : {}),
       ...(channel ? { channel } : {}), ...(cash ? { cash } : {}),
@@ -275,7 +284,7 @@ export async function checkoutRequest(request, env) {
       currentDocument: { exists: false },
     }, ...stockUpdates];
     if (method === 'deposit') writes.push({
-      update: { name: docName(env, 'businesses', bid, 'receivableAlerts', basket.id), fields: encodeFields({ actor: uid, createdAt: now, open: true }) },
+      update: { name: docName(env, 'businesses', bid, 'receivableAlerts', basket.id), fields: encodeFields({ actor: uid, createdAt, open: true }) },
       currentDocument: { exists: false },
     });
     if (saleLow) writes.push({
@@ -283,7 +292,7 @@ export async function checkoutRequest(request, env) {
       currentDocument: { exists: false },
     });
     if ((method === 'cash' && total > 0) || (method === 'deposit' && received > 0)) writes.push({
-      update: { name: docName(env, 'businesses', bid, 'payments', basket.id), fields: encodeFields({ actor: uid, amount: method === 'cash' ? total : received, method: channel ?? 'cash', ...(cash ? { cash } : {}), approval: '', createdAt: now }) },
+      update: { name: docName(env, 'businesses', bid, 'payments', basket.id), fields: encodeFields({ actor: uid, amount: method === 'cash' ? total : received, method: channel ?? 'cash', ...(cash ? { cash } : {}), approval: '', createdAt }) },
       currentDocument: { exists: false },
     });
     await fsCommit(env, writes);

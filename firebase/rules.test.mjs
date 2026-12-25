@@ -681,3 +681,34 @@ test('the owner chooses the sales screen and turns credit off',async()=>{
   await assertFails(updateDoc(shop(owner),{credit:'no'}));
   await assertFails(updateDoc(shop(cashier),{salesView:'photo'}));
 });
+
+test('sales made offline keep their time and price, may take stock below zero, and sync once',async()=>{
+  const bid='offline';
+  await env.withSecurityRulesDisabled(async context=>{
+    const db=context.firestore();
+    await setDoc(doc(db,'businesses',bid),{currency:'TND',advanced:true});
+    await setDoc(ref(db,'stores','shop2',bid),{name:'Shop 2'});
+    await setDoc(ref(db,'members','cashier',bid),{active:true,role:'cashier',store:'shop2',register:'02'});
+    for(let i=0;i<5;i++){
+      await setDoc(ref(db,'products','p'+i,bid),{name:'p'+i,price:1500,vatRateBps:1900,version:2,active:i!==1});
+      await setDoc(stockDoc(db,bid,'shop2','p'+i),{quantity:1,threshold:2,version:1,costRef:'p'+i});
+    }
+  });
+  const customer=await saveCustomer(cashier,bid,'shop2','Late Customer',undefined,undefined,'cashier');
+  const lines=[0,1,2,3,4].map(i=>({product:'p'+i,quantity:3,price:1000,version:1,itemDiscount:100}));
+  const basket={id:'late',lines,basketDiscount:500,channel:'card',cash:4000,customer:customer.name,customerId:customer.id,customerPhone:'12345678'};
+  const total=14000,at=new Date(Date.now()-6*3600_000);
+  const sell=(id,when,extra={},method='cash',received=total)=>sellBasket(cashier,bid,'cashier','02','shop2','TND',{...basket,id,...extra},method,received,when);
+  await assert.rejects(sell('late'),/Price or product changed/);
+  const sale=await sell('late',at);
+  assert.equal(sale.createdAt.toMillis(),at.getTime());
+  assert.ok(sale.syncedAt.toMillis()>at.getTime());
+  assert.equal((await sell('late',at)).id,'late');
+  const payment=(await getDoc(ref(cashier,'payments','late',bid))).data();
+  assert.deepEqual([payment.amount,payment.createdAt.toMillis()],[total,at.getTime()]);
+  await sell('late-deposit',at,{channel:undefined,cash:undefined},'deposit',1000);
+  await env.withSecurityRulesDisabled(async context=>assert.equal((await getDoc(stockDoc(context.firestore(),bid,'shop2','p0'))).data().quantity,-5));
+  await assertFails(sell('late-old',new Date(Date.now()-90*86400_000)));
+  await assertFails(sell('late-future',new Date(Date.now()+3*86400_000)));
+  await assertFails(sell('late-version',at,{lines:lines.map(line=>({...line,version:9}))}));
+});

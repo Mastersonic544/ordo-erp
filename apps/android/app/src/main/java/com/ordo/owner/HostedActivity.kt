@@ -35,11 +35,25 @@ import com.google.firebase.messaging.FirebaseMessaging
 import org.json.JSONObject
 import java.io.File
 
-private const val ordoHost = "ordo.yassdh544.workers.dev"
+private const val cloud = "https://ordo.yassdh544.workers.dev"
+
+// Accepts a full address, or a bare one from the ORDO Server window. Plain http stays inside the shop's own network.
+internal fun serverAddress(typed: String): String? {
+    val text = typed.trim().trimEnd('/')
+    val inside = Regex("10(\\.\\d{1,3}){3}|192\\.168(\\.\\d{1,3}){2}|172\\.(1[6-9]|2\\d|3[01])(\\.\\d{1,3}){2}|localhost|[^.]+\\.local")
+    val uri = Uri.parse(if (text.contains("://")) text else (if (inside.matches(text.substringBefore(':'))) "http://" else "https://") + text)
+    val host = uri.host?.takeIf { it.isNotBlank() } ?: return null
+    if (uri.scheme != "https" && !(uri.scheme == "http" && inside.matches(host))) return null
+    return "${uri.scheme}://$host" + if (uri.port == -1) "" else ":${uri.port}"
+}
 
 class HostedActivity : ComponentActivity() {
     private lateinit var web: WebView
     private var scannerOpen by mutableStateOf(false)
+    private var unreachable by mutableStateOf(false)
+    private var choosing by mutableStateOf(false)
+    private var server = cloud
+    private val settings by lazy { getSharedPreferences("ordo-server", MODE_PRIVATE) }
     private var pdf: ByteArray? = null
     private var csv: ByteArray? = null
     private var picker: ValueCallback<Array<Uri>>? = null
@@ -64,7 +78,17 @@ class HostedActivity : ComponentActivity() {
         if (uri != null && bytes != null) runCatching { contentResolver.openOutputStream(uri)?.use { it.write(bytes) } }
     }
 
-    private fun trusted(uri: Uri?): Boolean = uri?.scheme == "https" && uri.host == ordoHost && (uri.port == -1 || uri.port == 443)
+    private fun trusted(uri: Uri?): Boolean {
+        val home = Uri.parse(server)
+        fun port(of: Uri) = if (of.port != -1) of.port else if (of.scheme == "https") 443 else 80
+        return uri != null && uri.scheme == home.scheme && uri.host == home.host && port(uri) == port(home)
+    }
+    private fun moveTo(address: String) {
+        server = address
+        settings.edit().putString("address", address).apply()
+        choosing = false
+        openPage(null)
+    }
     private fun atOrdo() = trusted(web.url?.let(Uri::parse))
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,6 +98,7 @@ class HostedActivity : ComponentActivity() {
                 .setApplicationId("1:277900774027:android:2c5638184d3c47f8fee28e")
                 .setApiKey("AIzaSyCSGRV_WF5dAuYZ5w371QTmiej48a63L0E").build())
         OrdoMessages.channel(this)
+        server = settings.getString("address", cloud) ?: cloud
         web = WebView(this)
         web.settings.apply {
             javaScriptEnabled = true
@@ -90,6 +115,9 @@ class HostedActivity : ComponentActivity() {
                     runCatching { startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
                 }
                 return true
+            }
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                if (request.isForMainFrame) unreachable = true
             }
         }
         web.webChromeClient = object : WebChromeClient() {
@@ -111,6 +139,28 @@ class HostedActivity : ComponentActivity() {
                 }
                 Surface(Modifier.fillMaxSize().systemBarsPadding()) {
                     AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
+                    if (unreachable) Surface(Modifier.fillMaxSize()) {
+                        Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.spacedBy(12.dp, androidx.compose.ui.Alignment.CenterVertically)) {
+                            Text("ORDO could not be reached", style = MaterialTheme.typography.headlineSmall)
+                            Text("Check the connection and try again. Once ORDO has opened on this phone one time, it also opens and sells without a connection.")
+                            Button(onClick = { openPage(null) }) { Text("Try again") }
+                            TextButton(onClick = { choosing = true }) { Text("Change server") }
+                        }
+                    }
+                    if (choosing) {
+                        var typed by remember { mutableStateOf(if (server == cloud) "" else server) }
+                        val address = serverAddress(typed)
+                        AlertDialog(
+                            onDismissRequest = { choosing = false },
+                            title = { Text("Use my own server") },
+                            text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text("Type the address shown in the ORDO Server window.")
+                                OutlinedTextField(typed, { typed = it }, singleLine = true, label = { Text("Address") }, placeholder = { Text("192.168.1.20:8420") })
+                            } },
+                            confirmButton = { TextButton(onClick = { address?.let(::moveTo) }, enabled = address != null) { Text("Connect") } },
+                            dismissButton = { TextButton(onClick = { moveTo(cloud) }) { Text("Use ORDO online") } },
+                        )
+                    }
                     if (scannerOpen) AlertDialog(
                         onDismissRequest = { scannerOpen = false },
                         title = { Text("Scan barcode") },
@@ -126,7 +176,8 @@ class HostedActivity : ComponentActivity() {
 
     private fun openPage(intent: Intent?) {
         val destination=intent?.getStringExtra("destination")
-        web.loadUrl("https://$ordoHost/"+if(destination in listOf("history","inbox","delivery"))"#/$destination" else "")
+        unreachable = false
+        web.loadUrl("$server/"+if(destination in listOf("history","inbox","delivery"))"#/$destination" else "")
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -165,6 +216,9 @@ class HostedActivity : ComponentActivity() {
     inner class PhoneBridge {
         @JavascriptInterface
         fun scanBarcode() = runOnUiThread { if (atOrdo()) scannerOpen = true }
+
+        @JavascriptInterface
+        fun chooseServer() = runOnUiThread { if (atOrdo()) choosing = true }
 
         @JavascriptInterface
         fun stopScan() = runOnUiThread { if (atOrdo()) scannerOpen = false }
@@ -215,7 +269,7 @@ class HostedActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun saveCsv(name: String, contents: String) = runOnUiThread {
-            if (!atOrdo() || csv != null || name !in listOf("ordo-stock-template.csv", "ordo-materials-template.csv", "ordo-stock.csv") || contents.length > 8_000_000)
+            if (!atOrdo() || csv != null || !name.matches(Regex("ordo-[\\p{L}\\p{N}-]{1,140}\\.csv")) || contents.length > 8_000_000)
                 return@runOnUiThread
             csv = contents.toByteArray(Charsets.UTF_8)
             saveTemplate.launch(name)

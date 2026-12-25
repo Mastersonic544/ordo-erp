@@ -3,7 +3,7 @@ import { useEffect,useRef,useState,type FormEvent,type ReactNode,type RefObject 
 import { createPortal } from 'react-dom';
 import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut,type User } from 'firebase/auth';
 import { doc,collection,onSnapshot,query,limit,where,type Query } from 'firebase/firestore';
-import { app,usingEmulators,storeDoc,items,canDo,type Business,type Membership,type Product,type Stock,type Sale,type Payment,type Proposal,type Decision,type Count } from './model';
+import { app,ownServer,usingEmulators,storeDoc,items,canDo,type Business,type Membership,type Product,type Stock,type Sale,type Payment,type Proposal,type Decision,type Count } from './model';
 import mark from '../../assets/brand/ordo-mark.png?inline';
 
 export const firebase = app();
@@ -12,8 +12,8 @@ const workspaceKey='ordo:workspace:'+auth.app.options.projectId;
 export function rememberedBusiness() {
   try {
     const id=localStorage.getItem(workspaceKey);
-    return id&&/^[a-z0-9_-]{1,80}$/.test(id)?id:'atlas';
-  } catch {return 'atlas';}
+    return id&&/^[a-z0-9_-]{1,80}$/.test(id)?id:ownServer??'atlas';
+  } catch {return ownServer??'atlas';}
 }
 const paths:Record<string,string> = {
   menu:'M4 6h16 M4 12h16 M4 18h16',
@@ -33,7 +33,7 @@ const paths:Record<string,string> = {
   approvals:'M5 3h14v18H5z M8 12l3 3 5-6', more:'M10 3h4l1 3 2 1 3-.5 2 3-2 2v2l2 2-2 3-3-.5-2 1-1 3h-4l-1-3-2-1-3 .5-2-3 2-2v-2l-2-2 2-3 3 .5 2-1z M15 12a3 3 0 1 0-6 0 3 3 0 0 0 6 0',
   inbox:'M3 14l3-9h12l3 9v5H3z M3 14h5l2 3h4l2-3h5', sales:'M4 5h2l3 10h9l3-7H7 M9 20h.01 M18 20h.01',
   history:'M4 11a8 8 0 1 1 2 6 M4 4v7h7 M12 8v5l3 2', search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
-  back:'M19 12H5 M12 5l-7 7 7 7', chevron:'M9 6l6 6-6 6', barcode:'M4 5v14 M7 5v14 M11 5v14 M14 5v14 M17 5v14 M20 5v14'
+  sync:'M4 12a8 8 0 0 1 14-5l2 2 M20 4v5h-5 M20 12a8 8 0 0 1-14 5l-2-2 M4 20v-5h5',back:'M19 12H5 M12 5l-7 7 7 7', chevron:'M9 6l6 6-6 6', barcode:'M4 5v14 M7 5v14 M11 5v14 M14 5v14 M17 5v14 M20 5v14'
 };
 export function Icon({name}:{name:string}) {
   return <svg className="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]}/></svg>;
@@ -101,6 +101,7 @@ export function explain(error:unknown) {
   if (typeof error === 'object' && error && 'code' in error) {
     if (error.code === 'permission-denied') return 'The operation was denied. Check your access and whether the record changed.';
     if (error.code === 'unavailable' || error.code === 'auth/network-request-failed') return 'Connection lost. Reconnect and retry.';
+    if (error.code==='reset'||error.code==='auth/too-many-requests') return error instanceof Error?error.message:'';
     if (String(error.code).startsWith('auth/')) return 'Sign-in could not be completed. Check your email and password.';
     return 'The service could not complete the operation. Retry when connected.';
   }
@@ -122,6 +123,8 @@ export function useAuth() {
   useEffect(()=>onAuthStateChanged(auth,setUser),[]);
   return user;
 }
+const phoneShell=(globalThis as {OrdoPhone?:{chooseServer?:()=>void}}).OrdoPhone;
+const chooseServer=phoneShell?.chooseServer;
 export function SignIn({kind,onTenant,initialBusiness=rememberedBusiness()}:{kind:string;onTenant:(v:string)=>void;initialBusiness?:string}) {
   const [bid,setBid]=useState(initialBusiness),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[notice,setNotice]=useState('');
   const task=useTask();
@@ -130,7 +133,7 @@ export function SignIn({kind,onTenant,initialBusiness=rememberedBusiness()}:{kin
   });};
   return <main className="auth"><form onSubmit={submit}>
     <Logo/><div><h1>{tr("Sign in")}</h1><p className="subtitle">{kind}</p></div>
-    <label>{tr("Business ID")}<input autoComplete="organization" value={bid} onChange={e=>setBid(e.target.value)} required pattern="[a-zA-Z0-9_\-]{1,80}"/></label>
+    {!ownServer&&<label>{tr("Business ID")}<input autoComplete="organization" value={bid} onChange={e=>setBid(e.target.value)} required pattern="[a-zA-Z0-9_\-]{1,80}"/></label>}
     <label>{tr("Email")}<input type="email" autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} required/></label>
     <label>{tr("Password")}<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/></label>
     {task.message&&<p role="alert" className="error">{tr(task.message)}</p>}{notice&&<p role="status">{notice}</p>}
@@ -138,6 +141,7 @@ export function SignIn({kind,onTenant,initialBusiness=rememberedBusiness()}:{kin
     <button type="button" disabled={task.busy||!email} onClick={()=>void task.run(async()=>{
       await sendPasswordResetEmail(auth,email.trim());setNotice(usingEmulators?'Reset requested. In development, retrieve the link from the Auth emulator.':'If this account exists, check your email for a password reset link.');
     })}>{tr("Reset password")}</button>
+    {chooseServer&&<button type="button" className="flat" onClick={()=>chooseServer.call(phoneShell)}>{tr("Use my own server")}</button>}
   </form></main>;
 }
 export type Session = {user:User; bid:string; member:Membership; business:Business};
@@ -148,6 +152,8 @@ export function useSession(user:User|null|undefined,bid:string,ownerOnly:boolean
     if(!user)return;
     const fail=(e:unknown)=>setError(explain(e));
     const stopMember=onSnapshot(storeDoc(db,bid,'members',user.uid),s=>{
+      // Opened offline before this account was ever saved here: wait for the connection.
+      if(!s.exists()&&s.metadata.fromCache)return;
       const data=s.data() as Membership|undefined;
       if(!data?.active || (ownerOnly&&data.role!=='owner')) {setMember(undefined);setError('This account does not have access to this workspace.');}
       else {
@@ -159,7 +165,7 @@ export function useSession(user:User|null|undefined,bid:string,ownerOnly:boolean
   },[user,bid,ownerOnly]);
   useEffect(()=>{
     if(!member)return;
-    return onSnapshot(doc(db,'businesses',bid),s=>setBusiness(s.data() as Business),e=>setError(explain(e)));
+    return onSnapshot(doc(db,'businesses',bid),s=>{if(s.exists())setBusiness(s.data() as Business);},e=>setError(explain(e)));
   },[member,bid]);
   return {session:user&&business&&member&&!error?{user,bid,member,business}:undefined,error};
 }
@@ -214,10 +220,18 @@ export function useFeed(session:Session,register=false) {
     window.addEventListener('online',network);window.addEventListener('offline',network);
     return ()=>{listeners.forEach(stop=>stop());window.removeEventListener('online',network);window.removeEventListener('offline',network);};
   },[bid,member.role,member.store,user.uid,register,sell,catalog]);
-  return {feed,error,online:online&&pending===0&&!error,loading:online&&pending>0&&!error};
+  // A device can report a network that leads nowhere, so waiting too long also counts as offline.
+  const waiting=online&&pending>0&&!error;
+  const [stuck,setStuck]=useState(false);
+  useEffect(()=>{
+    if(!waiting){setStuck(false);return;}
+    const timer=setTimeout(()=>setStuck(true),7000);
+    return ()=>clearTimeout(timer);
+  },[waiting]);
+  return {feed,error,online:online&&pending===0&&!error,loading:waiting&&!stuck};
 }
 export const Connectivity=({online,loading}:{online:boolean;loading?:boolean})=>
-  <span className={'tag '+(online?'ok':'warn')}><span className="status-dot"/>{tr(online?'Live':loading?'Syncing':'Offline')}</span>;
+  <span className={'tag '+(online?'ok':'warn')} title={tr(online?'Connected. Sales are saved online.':loading?'Connecting':'No connection. Sales are saved on this device.')}><span className="status-dot"/>{tr(online?'Live':loading?'Connecting':'Local')}</span>;
 export const time=(v:{toDate:()=>Date}|undefined,b:Business)=>v?new Intl.DateTimeFormat(language(),{dateStyle:'short',timeStyle:'short',timeZone:b.timezone}).format(v.toDate()):'';
 // Names for the accounts that made sales or took payments. Rules let only owners list them.
 export function useWorkerNames({bid,member,user}:Session){

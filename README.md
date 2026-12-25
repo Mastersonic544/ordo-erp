@@ -52,3 +52,15 @@ On iPhone Safari, use Share → Add to Home Screen when serving the PWA through 
 For the native smoke check, build the debug Tauri app and run `node scripts/native-check.mjs`. On a booted AVD, `python scripts/android-check.py` installs the debug APK and exercises the owner workflow. Run these against the seeded emulators.
 
 See [architecture decisions](docs/DECISIONS.md) and [verification](docs/QA.md) for the checkout limit, deployment boundary and outstanding acceptance items.
+
+## Offline selling
+
+Sales made without a connection wait on the device (`packages/contracts/offline.tsx`) until the cashier presses Sync. They keep their time and price through `syncedAt`, which `firebase/firestore.rules` checks, and may take stock below zero.
+
+## Self-hosted server
+
+`apps/server` runs the same app and the same `firestore.rules` on a shop's own computer, with SQLite in place of Firebase.
+
+- `node apps/server/build.mjs` builds it into `apps/server/dist`. Add `--pack` for the website downloads, and `node apps/server/check.mjs` to test the packed copy.
+- `node --import ./apps/server/test-hooks.mjs --test firebase/rules.test.mjs` runs the security tests against it.
+- `build-downloads.cmd` builds the server packages and the Android app. `publish-site.cmd` publishes the website to Vercel.

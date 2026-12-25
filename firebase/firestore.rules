@@ -50,6 +50,11 @@ service cloud.firestore {
       function timestamp(value) {
         return value == request.time;
       }
+      // A sale made offline is written later: it keeps the time it was made, and syncedAt says when it arrived.
+      function saleTime(value, sale) {
+        return value == request.time || ('syncedAt' in sale && value == sale.createdAt && sale.syncedAt == request.time
+          && value is timestamp && value < request.time + duration.value(1,'d') && value > request.time - duration.value(60,'d'));
+      }
       function reason(value) {
         return value is string && value.size() >= 3 && value.size() <= 240;
       }
@@ -198,7 +203,7 @@ service cloud.firestore {
           && getAfter(path('sales',sid)).data.actor==request.auth.uid
           && request.resource.data.keys().hasOnly(['actor','open','createdAt'])
           && request.resource.data.actor==request.auth.uid && request.resource.data.open==true
-          && timestamp(request.resource.data.createdAt);
+          && saleTime(request.resource.data.createdAt, getAfter(path('sales',sid)).data);
         allow update: if hasTask('sales') && id(sid) && (owner() || resource.data.actor==request.auth.uid)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['open'])
           && request.resource.data.open==false && resource.data.open==true && alertSettled(sid);
@@ -407,12 +412,13 @@ service cloud.firestore {
           && !exists(receipt) && sale.store == store && sale.actor == request.auth.uid
           && line.product == pid && line.keys().hasOnly(['product','name','price','quantity','productVersion','low','costRef','vatRateBps','vatAmount','discount'])
           && line.get('costRef','') == prior.get('costRef','')
-          && line.name == product.name && line.price == product.price && line.productVersion == product.version
+          && line.name == product.name && line.price is int && line.price > 0
+          && ((line.price == product.price && line.productVersion == product.version && product.active == true && stock.quantity >= 0)
+            || ('syncedAt' in sale && line.productVersion <= product.version))
           && (!('quoteId' in sale) || validateQuotedStock(sale,line,stock.line))
-          && product.active == true
           && line.quantity is int && line.quantity >= 1 && line.quantity <= 999
           && discount is int && discount >= 0 && discount <= line.quantity * line.price && validBasketVat(line, product)
-          && stock.quantity == prior.quantity - line.quantity && stock.quantity >= 0
+          && stock.quantity == prior.quantity - line.quantity
           && line.low == (prior.quantity > prior.threshold && stock.quantity <= prior.threshold);
       }
       function validBasketVat(line, product) {
@@ -452,7 +458,7 @@ service cloud.firestore {
         let payment = path('payments', sid);
         let m = member();
         let business = get(/databases/$(db)/documents/businesses/$(bid)).data;
-        return sale.keys().hasOnly(['actor','register','store','product','name','quantity','price','productVersion','low','lines','customer','customerId','customerPhone','total','currency','method','received','createdAt','channel','cash','quoteId'])
+        return sale.keys().hasOnly(['actor','register','store','product','name','quantity','price','productVersion','low','lines','customer','customerId','customerPhone','total','currency','method','received','createdAt','syncedAt','channel','cash','quoteId'])
           && (!('quoteId' in sale) || sale.quoteId==sid)
           && (!('channel' in sale) || ((sale.channel == 'card' || (business.get('advanced',false) && sale.channel in ['cheque','draft','transfer']))
             && sale.received > 0 && sale.received <= sale.total))
@@ -466,7 +472,7 @@ service cloud.firestore {
           && checkoutCustomer(sale, business.get('advanced',false))
           && sale.low == (lineLow(lines,0) || lineLow(lines,1) || lineLow(lines,2) || lineLow(lines,3) || lineLow(lines,4))
           && sale.total == lineTotal(lines,0)+lineTotal(lines,1)+lineTotal(lines,2)+lineTotal(lines,3)+lineTotal(lines,4)
-          && timestamp(sale.createdAt) && hasBasketStock(sale,sid,0)
+          && saleTime(sale.createdAt, sale) && hasBasketStock(sale,sid,0)
           && (lines.size() < 2 || hasBasketStock(sale,sid,1))
           && (lines.size() < 3 || hasBasketStock(sale,sid,2))
           && (lines.size() < 4 || hasBasketStock(sale,sid,3))
@@ -816,7 +822,7 @@ service cloud.firestore {
         return data.keys().hasOnly(['actor','amount','method','cash','createdAt','approval','recordedBy','saleId'])
           && data.get('cash',0) == sale.get('cash',0)
           && (data.actor == request.auth.uid || (owner() && data.approval == '')) && sale.actor == data.actor
-          && data.amount is int && data.amount > 0 && timestamp(data.createdAt) && data.approval == ''
+          && data.amount is int && data.amount > 0 && data.approval == '' && saleTime(data.createdAt, 'saleId' in data || !newInBatch(salePath) ? {} : sale)
           && (('saleId' in data) ? id(saleId) && sid == saleId+'_balance' && sale.method == 'deposit'
               && data.amount == sale.total-sale.received && exists(salePath) && data.recordedBy == request.auth.uid
               && !existsAfter(path('saleBalances',saleId))

@@ -16,6 +16,8 @@ start "" /wait "apps\desktop\src-tauri\target\release\bundle\nsis\%SETUP%" /S
 if errorlevel 1 goto failed
 echo INSTALLED %SETUP% >> %LOG%
 reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\ORDO Register" /v DisplayVersion >> %LOG% 2>&1
+if not exist apps\site\public\downloads mkdir apps\site\public\downloads
+copy /y "apps\desktop\src-tauri\target\release\bundle\nsis\%SETUP%" apps\site\public\downloads\ORDO-Windows-setup.exe >> %LOG% 2>&1 || goto failed
 echo %date% %time% finished >> %LOG%
 echo Done. The ORDO app on this PC is up to date.
 exit /b 0

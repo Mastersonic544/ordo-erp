@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Set up ORDO Server</title><link rel="icon" href="/ordo-mark.png"><link rel="stylesheet" href="/setup.css"></head>
+<body><main><img src="/ordo-mark.png" alt="ORDO" width="44" height="44"><h1>Set up your ORDO server</h1>
+<p>Everything you enter is saved on this computer only.</p>
+<form id="setup">
+  <fieldset><legend>Your business</legend>
+    <label>Business name<input name="name" maxlength="100" required placeholder="Atlas Supply"></label>
+    <label>First store<input name="storeName" maxlength="100" required placeholder="Central Store"></label>
+    <div class="two"><label>Currency<input name="currency" maxlength="3" minlength="3" required value="TND"></label>
+    <label>Time zone<input name="timezone" required value="Africa/Tunis"></label></div>
+    <label class="check"><input type="checkbox" name="advanced" checked> Turn on customers, quotes and finances</label></fieldset>
+  <fieldset><legend>Owner account</legend>
+    <label>Email<input name="email" type="email" maxlength="254" autocomplete="username" required></label>
+    <label>Password<input name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></label>
+    <label>Repeat the password<input name="again" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></label></fieldset>
+  <label>Setup code<input name="code" inputmode="numeric" pattern="[0-9]{6}" required><small>Shown in the ORDO Server window on the server computer.</small></label>
+  <p id="problem" role="alert"></p>
+  <button>Create my workspace</button>
+</form></main><script src="/setup.js"></script></body></html>

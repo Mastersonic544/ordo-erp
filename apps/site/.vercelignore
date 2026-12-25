@@ -1,0 +1,8 @@
+scripts
+firebase*.json
+firebase-erp-test.rules
+*.log
+public/media/**/*.png
+.env*
+!public/media/ordo-mark.png
+!public/media/salesman.png

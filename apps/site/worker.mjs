@@ -1,5 +1,5 @@
 import {adminAuth,changeAdminPin,provisionCustomer,validPin,verifyAdmin,websiteProject,websiteStore} from './firebase.mjs';
-import {articles} from './articles.mjs';
+import {articles,groups,moved} from './articles.mjs';
 
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const states=['new','contacted','qualified','approved','rejected','provisioned'];
@@ -178,12 +178,19 @@ async function handle(request,env){
   if(path==='/terms'||path==='/policy')return env.ASSETS.fetch(request);
   if(path.startsWith('/docs/')){
     const slug=path.slice(6).replace(/\/$/,'');
-    const article=articles[slug];
-    if(!article)return html('Article not found','<main class="article"><nav class="article-nav"><a href="/#features">← Back to features</a></nav><h1>Article not found</h1><p>This documentation article does not exist. <a href="/#features">Return to the features overview.</a></p></main>',404);
-    const screenshotHtml=article.image
-      ?`<figure><img src="/media/${escaped(article.image)}" alt="${escaped(article.title)} — sanitized demo capture"><figcaption>${escaped(article.caption)}</figcaption></figure>`
-      :`<div class="pending" role="note"><strong>Screenshot pending.</strong> A sanitized capture of this exact workflow is required before publication. The steps above are derived from the actual Ordo application.</div>`;
-    return html(article.title,`<main class="article"><nav class="article-nav"><a href="/#features">← Back to features</a></nav><h1>${escaped(article.title)}</h1><p class="article-purpose">${escaped(article.purpose)}</p><section><h2>Before you start</h2><p>${escaped(article.prerequisites)}</p></section><section><h2>Steps</h2><ol>${article.steps.map(step=>`<li>${escaped(step)}</li>`).join('')}</ol></section><section>${screenshotHtml}</section><nav class="article-nav article-nav--bottom"><a href="/#features">← Back to features</a></nav></main>`);
+    if(Object.hasOwn(moved,slug))return redirect('/docs/'+moved[slug]);
+    const article=Object.hasOwn(articles,slug)?articles[slug]:undefined;
+    const list=groups.map(([name,slugs])=>`<h2>${escaped(name)}</h2><ul>${slugs.map(key=>`<li><a href="/docs/${key}"${key===slug?' aria-current="page"':''}>${escaped(articles[key].title)}</a></li>`).join('')}</ul>`).join('');
+    const page=(title,content,status=200)=>html(title,`<main class="docs"><details class="docs-list" open><summary>All guides</summary><nav aria-label="Guides"><a class="docs-home" href="/">← Ordo</a>${list}</nav></details><article class="article">${content}</article></main><script src="/docs.js"></script>`,status);
+    if(!article)return page('Guide not found','<h1>Guide not found</h1><p>This guide does not exist. Choose another from the list.</p>',404);
+    const lines=(tag,rows)=>`<${tag}>${rows.map(row=>`<li>${escaped(row)}</li>`).join('')}</${tag}>`;
+    const figures=article.pictures.map(row=>`<figure><img src="/media/${escaped(row.image)}" alt="" loading="lazy"><figcaption>${escaped(row.caption)}</figcaption></figure>`);
+    const order=groups.flatMap(([,slugs])=>slugs),next=order[order.indexOf(slug)+1];
+    return page(article.title,`<h1>${escaped(article.title)}</h1><p class="article-purpose">${escaped(article.purpose)}</p>
+      ${article.downloads?`<p class="article-downloads">${article.downloads.map(([label,file])=>`<a href="${escaped(file)}" download>${escaped(label)}</a>`).join('')}</p>`:''}
+      ${figures[0]}<h2>Before you start</h2><p>${escaped(article.prerequisites)}</p><h2>Steps</h2>${lines('ol',article.steps)}${figures.slice(1).join('')}
+      ${(article.sections??[]).map(([title,rows])=>`<h2>${escaped(title)}</h2>${lines('ol',rows)}`).join('')}
+      <h2>Good to know</h2>${lines('ul',article.tips)}${next?`<p class="article-next"><a href="/docs/${next}">Next: ${escaped(articles[next].title)} →</a></p>`:''}`);
   }
   if(path.startsWith('/api/'))return text(404,'Not found.');
   return env.ASSETS.fetch(request);

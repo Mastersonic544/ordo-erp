@@ -16,3 +16,5 @@ local.properties
 firebase-export-*/
 .wrangler/
 apps/site/public/downloads/
+dist-pack/
+apps/server/dist/data/

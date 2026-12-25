@@ -3,7 +3,8 @@ const bin = document.querySelector('.bin');
 const cta = document.querySelector('#hero-cta');
 const hint = document.querySelector('#throw-hint');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-let unlocked = false;
+const page = document.documentElement;
+let unlocked = false, throwing = false;
 let widget;
 let session = sessionStorage.getItem('ordo-site-session');
 if (!session) {
@@ -22,10 +23,15 @@ function finish() {
   cta.classList.remove('locked');
   cta.removeAttribute('aria-disabled');
   hint.textContent = "Congratulations! You've ditched the paperwork.";
-  event('unlock');
+  page.classList.remove('js-lock');
+  page.classList.add('unlocked');
+  history.scrollRestoration = 'auto';
+  try { sessionStorage.setItem('ordo-site-unlocked','yes'); } catch {}
+  if (throwing) event('unlock');
 }
 async function throwPaper() {
-  if (unlocked) return;
+  if (unlocked || throwing) return;
+  throwing = true;
   const target = bin.getBoundingClientRect();
   const ball = paper.getBoundingClientRect();
   const x = target.left + target.width / 2 - ball.left - ball.width / 2;
@@ -39,6 +45,22 @@ async function throwPaper() {
   ],{duration:680,easing:'cubic-bezier(.25,.7,.25,1)',fill:'forwards'}).finished;
   finish();
 }
+// A link to a lower section throws the paper first, then goes there.
+document.querySelectorAll('.navigation a[href^="#"]').forEach(link => link.addEventListener('click', async e => {
+  if (unlocked) return;
+  e.preventDefault();
+  await throwPaper();
+  document.querySelector(link.getAttribute('href'))?.scrollIntoView();
+}));
+// Never trap anyone: on a screen too small to show the paper, or when the lock is off, the page scrolls.
+function release() {
+  if (unlocked) return;
+  if (!page.classList.contains('js-lock')) return finish();
+  const ball = paper.getBoundingClientRect();
+  if (ball.bottom > innerHeight || ball.right > innerWidth || ball.top < 0) page.classList.remove('js-lock');
+}
+addEventListener('load', release);
+addEventListener('resize', release);
 paper.addEventListener('click',()=>void throwPaper());
 bin.addEventListener('click',()=>void throwPaper());
 cta.addEventListener('click',e=>{if(!unlocked)e.preventDefault();else event('cta_click')});

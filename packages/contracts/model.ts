@@ -4,7 +4,7 @@ import {activity,importantEvent} from './activity.ts';
 import { initializeApp,type FirebaseApp } from 'firebase/app';
 import { connectAuthEmulator, getAuth } from 'firebase/auth';
 import {
-  connectFirestoreEmulator, doc, getDocFromServer, getFirestore, runTransaction, serverTimestamp, collection,
+  connectFirestoreEmulator, doc, getDocFromCache, getDocFromServer, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, runTransaction, serverTimestamp, collection,
   query, where, limit, orderBy, Timestamp, type Firestore,
 } from 'firebase/firestore';
 
@@ -28,7 +28,7 @@ export const productReference=(p:{reference?:string;barcode?:string;sku?:string}
 export type Stock = {id:string; costRef?:string; quantity:number; threshold:number; version:number};
 export type SaleLine = {product:string; costRef?:string; name:string; quantity:number; price:number; productVersion:number; low:boolean; vatRateBps?:number; vatAmount?:number; discount?:number};
 export type SaleMethod = 'cash'|'unpaid'|'deposit';
-export type Sale = {lines?:SaleLine[]; store?:string; customer?:string; customerId?:string; customerPhone?:string; channel?:PaymentChannel; cash?:number; quoteId?:string; id:string; actor:string; register:string; product:string; name:string; quantity:number; price:number; total:number; currency:string; productVersion:number; method:SaleMethod; received:number; low:boolean; createdAt:Timestamp};
+export type Sale = {lines?:SaleLine[]; store?:string; customer?:string; customerId?:string; customerPhone?:string; channel?:PaymentChannel; cash?:number; quoteId?:string; id:string; actor:string; register:string; product:string; name:string; quantity:number; price:number; total:number; currency:string; productVersion:number; method:SaleMethod; received:number; low:boolean; createdAt:Timestamp; syncedAt?:Timestamp};
 export const paymentChannels = {cash:'Espèces',card:'Carte bancaire',cheque:'Chèque',draft:'Traite',transfer:'Virement bancaire'} as const;
 export type PaymentChannel = keyof typeof paymentChannels;
 // A card payment may include a part paid in cash.
@@ -46,8 +46,10 @@ const cloudConfig={
   appId:settings?.VITE_ORDO_FIREBASE_APP_ID?.trim(),
   authDomain:settings?.VITE_ORDO_FIREBASE_AUTH_DOMAIN?.trim()
 };
+// Set when the app was built for a shop's own server.
+export const ownServer=settings?.VITE_ORDO_OWN_SERVER as string|undefined;
 export const usingEmulators=!cloudConfig.projectId;
-if(!usingEmulators&&(!cloudConfig.apiKey||!cloudConfig.appId||!cloudConfig.authDomain)) {
+if(!usingEmulators&&!ownServer&&(!cloudConfig.apiKey||!cloudConfig.appId||!cloudConfig.authDomain)) {
   throw Error('The hosted Firebase web app configuration is incomplete.');
 }
 export const tokens=usingEmulators?{projectId:'demo-ordo',apiKey:'demo-ordo',appId:'1:123:web:ordo'}:cloudConfig;
@@ -61,7 +63,8 @@ export function makeAuth(instance:FirebaseApp) {
 export const app = () => {
   const instance=initializeApp(tokens);
   const auth=makeAuth(instance);
-  const db=getFirestore(instance);
+  // The last known items stay on the device, so a shop can keep selling without a connection.
+  const db=initializeFirestore(instance,'indexedDB' in globalThis?{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})}:{});
   if(usingEmulators)connectFirestoreEmulator(db,'127.0.0.1',18080);
   return {auth, db, ready:auth.authStateReady()};
 };
@@ -217,37 +220,48 @@ export function parseUnitCost(value:string, exponent:number) {
   return amount;
 }
 
+// A recorded cost never changes, so each one is asked for once and kept on the device.
+const knownCosts=new Map<string,number>();
+async function costOf(db:Firestore,bid:string,id:string){
+  const ref=storeDoc(db,bid,'stockCosts',id);
+  const known=knownCosts.get(ref.path);
+  if(known!==undefined)return known;
+  const saved=await getDocFromCache(ref).catch(()=>undefined);
+  const unitCost=(saved?.exists()?saved:await getDocFromServer(ref)).data()?.unitCost;
+  if(!Number.isSafeInteger(unitCost))throw Error('A recorded unit cost is unavailable.');
+  knownCosts.set(ref.path,unitCost);
+  return unitCost as number;
+}
 export async function reportProfit(db:Firestore,bid:string,sales:Sale[]) {
   const costed=sales.map(saleLines).filter(lines=>lines.every(line=>line.costRef));
   const lines=costed.flat();
   const missingReceipts=sales.length-costed.length;
   if(missingReceipts>0&&!lines.length)return {amount:null,missingReceipts};
   const refs=[...new Set(lines.flatMap(line=>line.costRef?[line.costRef]:[]))];
-  const costs=new Map(await Promise.all(refs.map(async id=>{
-    const snapshot=await getDocFromServer(storeDoc(db,bid,'stockCosts',id));
-    const unitCost=snapshot.data()?.unitCost;
-    if(!Number.isSafeInteger(unitCost))throw Error('A recorded unit cost is unavailable.');
-    return [id,unitCost as number] as const;
-  })));
+  const costs=new Map<string,number>();
+  // Small groups leave room for the screen the user opens meanwhile.
+  for(let i=0;i<refs.length;i+=20)await Promise.all(refs.slice(i,i+20).map(async id=>costs.set(id,await costOf(db,bid,id))));
   const amount=lines.reduce((profit,line)=>profit+discountedLineTotal(line)-costs.get(line.costRef!)!*line.quantity-(line.vatAmount??0),0);
   return {amount,missingReceipts};
 }
 export const stockDoc = (db:Firestore,bid:string,store:string,product:string) =>
   store === 'main' ? storeDoc(db,bid,'stocks',product) : doc(db,'businesses',bid,'stores',store,'stocks',product);
 
-async function sellBasketHosted(bid:string,store:string,basket:Basket,method:SaleMethod,received:number) {
+async function sellBasketHosted(bid:string,store:string,basket:Basket,method:SaleMethod,received:number,soldAt?:Date) {
   const user=getAuth().currentUser;
   if(!user)throw Error('Sign in to continue.');
   const token=await user.getIdToken();
   const base=location.hostname==='tauri.localhost'?'https://ordo.yassdh544.workers.dev':'';
   const reply=await fetch(base+'/api/checkout',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-    body:JSON.stringify({bid,basket,method,received,store})});
+    body:JSON.stringify({bid,basket,method,received,store,soldAt:soldAt?.toISOString()})});
   const result=await reply.json().catch(()=>({}));
   if(!reply.ok)throw Error(result.error??'Checkout could not be completed. Retry when connected.');
   return {...result.sale,createdAt:Timestamp.fromDate(new Date(result.sale.createdAt))} as Sale;
 }
-export async function sellBasket(db:Firestore,bid:string,actor:string,register:string,store:string,currency:string,basket:Basket,method:SaleMethod,received:number) {
-  if(!usingEmulators&&basket.lines.length>maxBasketLines)return sellBasketHosted(bid,store,basket,method,received);
+export async function sellBasket(db:Firestore,bid:string,actor:string,register:string,store:string,currency:string,basket:Basket,method:SaleMethod,received:number,soldAt?:Date) {
+  if(!usingEmulators&&basket.lines.length>maxBasketLines)return sellBasketHosted(bid,store,basket,method,received,soldAt);
+  // A sale made offline already happened: it keeps its time and price, and may take stock below zero.
+  const createdAt=soldAt?Timestamp.fromDate(soldAt):serverTimestamp();
   const ref = storeDoc(db,bid,'sales',basket.id);
   const {total,discounts}=priceBasket(basket.lines,basket.basketDiscount,basket.basketDiscountBps);
   return runTransaction(db,async t => {
@@ -271,8 +285,8 @@ export async function sellBasket(db:Firestore,bid:string,actor:string,register:s
       const stockRef = stockDoc(db,bid,store,line.product);
       const [p,s] = await Promise.all([t.get(storeDoc(db,bid,'products',line.product)),t.get(stockRef)]);
       const product = p.data() as Product | undefined, stock = s.data() as Stock | undefined;
-      if (!product?.active || product.price!==line.price || product.version!==line.version) throw Error('Price or product changed. Re-add the item.');
-      if (!stock || !Number.isInteger(line.quantity) || line.quantity<1 || line.quantity>999 || stock.quantity<line.quantity)
+      if (!product || (!soldAt&&(!product.active || product.price!==line.price || product.version!==line.version))) throw Error('Price or product changed. Re-add the item.');
+      if (!stock || !Number.isInteger(line.quantity) || line.quantity<1 || line.quantity>999 || (!soldAt&&stock.quantity<line.quantity))
         throw Error('Insufficient current stock.');
       const left = stock.quantity-line.quantity;
       const rate = product.vatRateBps;
@@ -291,13 +305,13 @@ export async function sellBasket(db:Firestore,bid:string,actor:string,register:s
     const data = {...firstLine,low:lines.some(l=>l.low),lines,total,actor,register,store,currency,method,received,customer:basket.customer??'',
       ...(basket.quoteId?{quoteId:basket.quoteId}:{}),
       ...(basket.customerId?{customerId:basket.customerId,customerPhone:basket.customerPhone??''}:{}),
-      ...(basket.channel&&basket.channel!=='cash'?{channel:basket.channel}:{}),...(basket.cash?{cash:basket.cash}:{}),createdAt:serverTimestamp()};
+      ...(basket.channel&&basket.channel!=='cash'?{channel:basket.channel}:{}),...(basket.cash?{cash:basket.cash}:{}),createdAt,...(soldAt?{syncedAt:serverTimestamp()}:{})};
     t.set(ref,data);
-    if(method==='deposit')t.set(storeDoc(db,bid,'receivableAlerts',basket.id),{actor,createdAt:serverTimestamp(),open:true});
+    if(method==='deposit')t.set(storeDoc(db,bid,'receivableAlerts',basket.id),{actor,createdAt,open:true});
     if(data.low)t.set(...importantEvent(db,bid,actor,'sale',basket.id));
     entries.forEach(({stockRef,stock,left},index)=>t.update(stockRef,{quantity:left,version:stock.version+1,kind:'basket',ref:basket.id,line:index,updatedAt:serverTimestamp()}));
     if ((method==='cash'&&total>0)||(method==='deposit'&&received>0)) t.set(storeDoc(db,bid,'payments',basket.id),
-      {actor,amount:method==='cash'?total:received,method:basket.channel??'cash',...(basket.cash?{cash:basket.cash}:{}),approval:'',createdAt:serverTimestamp()});
+      {actor,amount:method==='cash'?total:received,method:basket.channel??'cash',...(basket.cash?{cash:basket.cash}:{}),approval:'',createdAt});
     return undefined;
   }).then(async prior=>prior??({...(await getDocFromServer(ref)).data() as Sale,id:basket.id}));
 }

@@ -1,6 +1,6 @@
 {
  "$schema":"https://schema.tauri.app/config/2",
- "productName":"ORDO Register","version":"0.3.1","identifier":"com.ordo.register",
+ "productName":"ORDO Register","version":"0.4.0","identifier":"com.ordo.register",
  "build":{"beforeDevCommand":"npx --no-install vite","beforeBuildCommand":"npx --no-install vite build","devUrl":"http://localhost:5174","frontendDist":"../dist"},
  "app":{
   "windows":[{"title":"ORDO Register","width":1366,"height":768,"minWidth":1024,"minHeight":600}],

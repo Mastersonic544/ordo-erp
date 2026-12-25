@@ -6,7 +6,7 @@ import worker from '../worker.mjs';
 
 const origin='http://127.0.0.1:8789';
 const directory=path.resolve(fileURLToPath(new URL('../public/',import.meta.url)));
-const types={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.png':'image/png','.exe':'application/octet-stream','.apk':'application/vnd.android.package-archive'};
+const types={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.png':'image/png','.webp':'image/webp','.exe':'application/octet-stream','.apk':'application/vnd.android.package-archive'};
 const assets={async fetch(request){
   const pathname=decodeURIComponent(new URL(request.url).pathname);
   let target=path.resolve(directory,'.'+pathname);

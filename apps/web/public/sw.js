@@ -1,12 +1,18 @@
-const CACHE='ordo-shell-v4';
-self.addEventListener('install', event=>event.waitUntil((async()=>{
+const CACHE='ordo-shell-v5';
+// Keeps the page and the files it names together, so the saved copy always opens without a connection.
+async function saveShell(response){
   const cache=await caches.open(CACHE);
+  const html=await response.clone().text();
+  const assets=Array.from(html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g),m=>m[1]);
+  const missing=[];
+  for(const file of ['/manifest.webmanifest','/ordo-mark.png',...assets])if(!await cache.match(file))missing.push(file);
+  await cache.addAll(missing);
+  await cache.put('/',response);
+}
+self.addEventListener('install', event=>event.waitUntil((async()=>{
   const response=await fetch('/',{cache:'reload'});
   if(!response.ok)throw Error('Shell unavailable');
-  const html=await response.clone().text();
-  await cache.put('/',response);
-  const assets=Array.from(html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g),m=>m[1]);
-  await cache.addAll(['/manifest.webmanifest','/ordo-mark.png',...assets]);
+  await saveShell(response);
 })()));
 self.addEventListener('activate',event=>event.waitUntil(Promise.all([
   self.clients.claim(),caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('ordo-shell-')&&k!==CACHE).map(k=>caches.delete(k))))
@@ -14,7 +20,13 @@ self.addEventListener('activate',event=>event.waitUntil(Promise.all([
 self.addEventListener('fetch',event=>{
   const url=new URL(event.request.url);
   if(event.request.method!=='GET'||url.origin!==self.location.origin)return;
-  if(event.request.mode==='navigate')event.respondWith(fetch(event.request).catch(()=>caches.match('/')));
+  if(event.request.mode==='navigate')event.respondWith((async()=>{
+    try{
+      const response=await fetch(event.request);
+      if(response.ok&&url.pathname==='/')event.waitUntil(saveShell(response.clone()).catch(()=>{}));
+      return response;
+    }catch{return caches.match('/');}
+  })());
   else if(url.pathname.startsWith('/assets/')||['/manifest.webmanifest','/ordo-mark.png'].includes(url.pathname)){
     event.respondWith((async()=>{
       const cached=await caches.match(event.request,{ignoreVary:true});

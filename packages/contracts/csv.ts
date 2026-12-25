@@ -36,6 +36,13 @@ export function readTemplate(text:string,headers:readonly string[]):CsvRow[]{
 }
 
 export async function csvImportId(store:string,values:object){
-  const fingerprint=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([store,values])));
+  const text=JSON.stringify([store,values]);
+  // Browsers hide SHA-256 on a plain http address, such as a shop's own server.
+  if(!crypto.subtle)return [1,2,3,4].map(seed=>{
+    let hash=0x811c9dc5^Math.imul(seed,0x9e3779b1);
+    for(let i=0;i<text.length;i++)hash=Math.imul(hash^text.charCodeAt(i),0x01000193+seed*2);
+    return ((hash^(hash>>>15))>>>0).toString(16).padStart(8,'0');
+  }).join('');
+  const fingerprint=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
   return Array.from(new Uint8Array(fingerprint).subarray(0,16),value=>value.toString(16).padStart(2,'0')).join('');
 }

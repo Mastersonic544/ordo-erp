@@ -78,8 +78,8 @@ Open workspace|Ouvrir l’espace
 Reset password|Réinitialiser le mot de passe
 Loading workspace…|Chargement de l’espace de travail…
 Live|En ligne
-Syncing|Synchronisation
-Offline|Hors ligne
+Connecting|Connexion
+Local|Local
 Selling at|Point de vente
 Today’s sales|Ventes du jour
 Sales total|Total des ventes
@@ -563,8 +563,7 @@ Sales navigation|Navigation de la caisse
 Register navigation|Navigation de la caisse
 Workspace|Espace de travail
 F2 Search · F4 Checkout|F2 Rechercher · F4 Encaisser
-Showing last available data. Changes require a connection.|Affichage des dernières données disponibles. Une connexion est nécessaire pour les modifier.
-Stock may be stale. Checkout requires a connection.|Le stock peut avoir changé. Une connexion est nécessaire pour encaisser.
+Showing the last data saved on this device. Selling still works; other changes need a connection.|Dernières données enregistrées sur cet appareil. La vente fonctionne toujours ; les autres modifications demandent une connexion.
 The operation was denied. Check your access and whether the record changed.|Opération refusée. Vérifiez vos droits et si les données ont changé.
 Connection lost. Reconnect and retry.|Connexion interrompue. Reconnectez-vous et réessayez.
 Sign-in could not be completed. Check your email and password.|Connexion impossible. Vérifiez votre adresse e-mail et votre mot de passe.
@@ -789,5 +788,27 @@ Edit barcode layout|Modifier la mise en page du code-barres
 Price|Prix
 Code numbers|Chiffres du code
 Item reference|Référence de l’article
+sales are only on this device. They stay here until you sign in again and sync. Sign out anyway?|ventes sont seulement sur cet appareil. Elles y restent jusqu’à votre prochaine connexion et synchronisation. Se déconnecter quand même ?
+Connected. Sales are saved online.|Connecté. Les ventes sont enregistrées en ligne.
+No connection. Sales are saved on this device.|Pas de connexion. Les ventes sont enregistrées sur cet appareil.
+Some sales did not sync:|Certaines ventes ne sont pas synchronisées :
+Sales synced:|Ventes synchronisées :
+Use my own server|Utiliser mon propre serveur
+Syncing sales|Synchronisation des ventes
+Send the sales saved on this device|Envoyer les ventes enregistrées sur cet appareil
+These sales are saved on this device. Sync them once you are back online.|Ces ventes sont enregistrées sur cet appareil. Synchronisez-les au retour de la connexion.
+Sync|Synchroniser
+Selling without a connection.|Vente sans connexion.
+Sales are saved on this device. Press Sync once you are back online.|Les ventes sont enregistrées sur cet appareil. Appuyez sur Synchroniser au retour de la connexion.
+Sale saved on this device|Vente enregistrée sur cet appareil
+Not synced yet|Pas encore synchronisé
+A new customer needs a connection. Choose a saved customer.|Un nouveau client demande une connexion. Choisissez un client enregistré.
+This sale could not be saved on the device. Free some space and try again.|Cette vente n’a pas pu être enregistrée sur l’appareil. Libérez de l’espace et réessayez.
+Sales that did not sync|Ventes non synchronisées
+Sales waiting too long on this device|Ventes en attente depuis trop longtemps sur cet appareil
+Sales waiting to sync|Ventes en attente de synchronisation
+Stock below zero, count this item|Stock négatif, comptez cet article
+Ask the owner to set a new password in Workers. The owner can use "Reset password" on the server computer.|Demandez au propriétaire de définir un nouveau mot de passe dans Employés. Le propriétaire peut utiliser « Reset password » sur l’ordinateur serveur.
+Too many attempts. Wait 15 minutes and try again.|Trop de tentatives. Attendez 15 minutes et réessayez.
 `.trim().split('\n').map(line=>line.split('|')));
 export const tr=(text:string)=>selected==='fr'?(french[text]??text):text;

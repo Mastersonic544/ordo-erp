@@ -3,15 +3,15 @@ import {ItemImage} from '../../../packages/contracts/ItemImage';
 import { language,setLanguage,tr } from '../../../packages/contracts/language';
 import { useEffect,useMemo,useRef,useState,type ReactNode } from 'react';
 import { invoke,isTauri } from '@tauri-apps/api/core';
-import { signOut } from 'firebase/auth';
 import { sellsOnCredit,basketLineLimit,canDo,collectCash,discountedLineTotal,money,paidAmount,parseMoney,paymentChannels,paymentRevisions,priceBasket,productReference,sellBasket,type Basket,type Payment,type PaymentChannel,type Product,type Sale,type SaleMethod } from '../../../packages/contracts/model';
-import { auth,db,Icon,Logo,MobileMenu,Connectivity,useFeed,useScanToSearch,useTask,refLabel,time,type Session } from '../../../packages/contracts/ui';
+import { db,Icon,Logo,MobileMenu,Connectivity,useFeed,useScanToSearch,useTask,refLabel,time,type Session } from '../../../packages/contracts/ui';
 import { cleanCustomerName,saveCustomer,watchCustomers,type Customer } from '../../../packages/contracts/customers';
 import { saveQuote,type Quote } from '../../../packages/contracts/quotes';
 import { Quotes } from './Quotes';
 import { AutoPrintOption,BillFormatSelect,ReceiptDocument,useAutoPrint,useBillFormat,useBillTemplates } from '../../../packages/contracts/Bill';
 import type { BillSize,BillTemplate } from '../../../packages/contracts/billDefaults';
 import { BalancePayment } from './BalancePayment';
+import {leave,localSaleOf,sellLocally,SyncButton,takenLocally,useLocalSales} from '../../../packages/contracts/offline';
 import {TimeClock} from '../../../packages/contracts/TimeClock';
 import {printPage} from '../../../packages/contracts/pdfDelivery';
 import './register.css';
@@ -65,6 +65,8 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
   const [printAfter,setPrintAfter]=useState('');
   const storageKey=JSON.stringify(['ordo-basket',bid,user.uid,member.register,store]);
   const {feed,online,loading,error}=useFeed(session,true);
+  const waiting=useLocalSales(session);
+  const local=!online&&!loading&&!error;
   const templates=useBillTemplates(bid);
   const [billSize,setBillSize]=useBillFormat(session);
   const receiptTemplate=templates[billSize];
@@ -100,7 +102,10 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
   const lines=draft?.lines??[];
   const {total,subtotal,discounts}=priceBasket(lines,draft?.basketDiscount,draft?.basketDiscountBps);
   const lookup=query.trim().toLowerCase();
-  const stocks=useMemo(()=>new Map(feed.stocks.map(row=>[row.id,row])),[feed.stocks]);
+  const stocks=useMemo(()=>{
+    const taken=takenLocally(waiting,store);
+    return new Map(feed.stocks.map(row=>[row.id,{...row,quantity:row.quantity-(taken.get(row.id)??0)}]));
+  },[feed.stocks,waiting,store]);
   const stock=(id:string)=>stocks.get(id);
   const salesView=business.salesView??'photo';
   const currentStore=feed.stores.find(s=>s.id===store)?.name??business.storeName;
@@ -111,9 +116,10 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
     const reference=productReference(product);
     const searchable=[product.name,reference,product.sku,product.barcode,product.category].join(' ').toLowerCase();
     return product.active&&(!category||product.category===category)&&searchWords.every(word=>searchable.includes(word));
-  }).sort((first,second)=>Number(!!stock(second.id)?.quantity)-Number(!!stock(first.id)?.quantity)||nameOrder.compare(first.name,second.name));
+  }).sort((first,second)=>Number((stock(second.id)?.quantity??0)>0)-Number((stock(first.id)?.quantity??0)>0)||nameOrder.compare(first.name,second.name));
   },[feed.products,stocks,lookup,category]);
-  const receipt=feed.sales.find(s=>s.id===selected)??(last?.id===selected?last:undefined);
+  const localSales=useMemo(()=>waiting.map(localSaleOf).reverse(),[waiting]);
+  const receipt=feed.sales.find(s=>s.id===selected)??localSales.find(s=>s.id===selected)??(last?.id===selected?last:undefined);
   const receivedFor=(sale:Sale)=>paidAmount(sale,feed.payments);
   const moneyOf=(amount:number)=>money(amount,business);
   const effectiveMethod=draft?.method??method;
@@ -230,7 +236,7 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
     });
   }
   async function finalize(){
-    if(!draft||!online)return;
+    if(!draft||(!online&&!local))return;
     const customer=draft.customer?.trim()??'';
     const cardPayment=!draft.method&&byCard&&total>0;
     const given=cardPayment&&received.trim()?parseMoney(received,business.exponent):0;
@@ -247,7 +253,8 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
     const pending={...basket,customer:basket.customer?.trim()??'',method:saleMethod,received:amount,channel:paymentChannel,cash:draft.method?draft.cash:charged&&given?given:undefined};
     await persist(pending);
     try{
-      const sale=await sellBasket(db,bid,user.uid,member.register,store,business.currency,pending,saleMethod,amount);
+      const sale=local?sellLocally(session,store,feed.products,pending,saleMethod,amount):
+        await sellBasket(db,bid,user.uid,member.register,store,business.currency,pending,saleMethod,amount);
       setLast(sale);
       setReceived('');setChannel('cash');setTerminalAmount(undefined);
       await persist(null);
@@ -262,6 +269,7 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
     if(!customerInput)throw Error('Enter a customer name.');
     if(basket.customerId)return basket;
     if(!customersReady)throw Error('Wait for the customer list to load.');
+    if(!existingCustomer&&local)throw Error('A new customer needs a connection. Choose a saved customer.');
     if(!existingCustomer&&!allowCreateCustomer)throw Error('Ask the owner to add this customer before checkout.');
     const linked=existingCustomer??await saveCustomer(db,bid,store,customerInput,{phone:basket.customerPhone?.trim()??'',address:'',notes:''},undefined,user.uid);
     const tied={...basket,customer:linked.name,customerId:linked.id,customerPhone:basket.customerPhone?.trim()??''};
@@ -296,15 +304,15 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
       {allowCustomers&&<button className={view==='customers'?'selected':'flat'} onClick={()=>{task.clear();setView('customers');}}><Icon name="customers"/>{tr("Customers")}</button>}
       {!embedded&&<label>{tr("Language")}<select value={language()} onChange={e=>setLanguage(e.target.value==='fr'?'fr':'en')}><option value="en">English</option><option value="fr">Français</option></select></label>}
       {!embedded&&allowSales&&<><BillFormatSelect size={billSize} onChange={setBillSize}/><AutoPrintOption enabled={autoPrint} onChange={setAutoPrint}/></>}
-      {!embedded&&<button className="logout" onClick={()=>void signOut(auth)}>{tr("Sign out")}</button>}
+      {!embedded&&<button className="logout" onClick={()=>void leave(session)}>{tr("Sign out")}</button>}
     </>;
   return <div className={embedded?'register embedded-register':'register'+(phone()?' native-phone':'')}>{!embedded&&<header className="row between wrap"><div className="row wrap"><MobileMenu>{links}</MobileMenu><Logo/><span className="muted">{currentStore}</span></div>
-    <div className="row wrap"><TimeClock session={session} online={online}/><span>{tr('Register')} {member.register}</span><Connectivity online={online} loading={loading}/></div></header>}
+    <div className="row wrap"><TimeClock session={session} online={online}/><span>{tr('Register')} {member.register}</span><SyncButton session={session} online={online}/><Connectivity online={online} loading={loading}/></div></header>}
     {embedded&&<div className="embedded-top">{storePicker}<div className="embedded-tabs">{links}</div>{allowSales&&<button type="button" className="flat edit-item embedded-receipts" onClick={()=>quoting?setView('quotes'):openHistory()}><svg className="edit-item-border" aria-hidden="true"><rect/></svg><span>{tr(quoting?"All quotes":"Receipts")}</span></button>}</div>}
     {!embedded&&<aside className="rail" aria-label={tr("Register navigation")}>{links}</aside>}
     <Content className="register-content">
       {(error||task.message)&&<p className="error" role="alert">{tr(error||task.message)}</p>}
-      {!online&&!loading&&view==='sales'&&<p className="quiet">{tr("Stock may be stale. Checkout requires a connection.")}</p>}
+      {local&&view==='sales'&&<p className="local-note" role="status"><strong>{tr("Selling without a connection.")}</strong> {tr("Sales are saved on this device. Press Sync once you are back online.")}</p>}
       {allowDelivery&&<div hidden={view!=='delivery'}>{delivery}</div>}
       {!view?<p className="empty">{tr("No modules have been assigned to this account.")}</p>:
       view==='delivery'?null:view==='manufacturing'?renderManufacturing?.(feed.products,online,currentStore):view==='quotes'?<Quotes session={session} initial={lastQuote} online={online} onNew={()=>setView('quote-new')} onReceipt={sale=>{setLast(sale);openHistory(sale.id);}}/>:view==='customers'?
@@ -348,7 +356,7 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
                   {salesView==='photo'&&<ItemImage className="catalog-thumb" src={product.image} alt={product.name}/>}
                   <strong>{product.name}</strong>{salesView!=='compact'&&product.category&&<small>{product.category}</small>}{salesView!=='compact'&&productReference(product)&&<small className="catalog-ref">{tr("Ref.")} {productReference(product)}</small>}
                   <span className="catalog-meta"><strong>{moneyOf(product.price)}</strong>
-                    {(salesView!=='compact'||available<=quantity)&&<span className={available<=quantity?'warn':'muted'}>{available===0?tr('Out of stock'):available<=quantity?tr('All in cart'):available+(language()==='fr'?' en stock':' in stock')}</span>}</span>
+                    {(salesView!=='compact'||available<=quantity)&&<span className={available<=quantity?'warn':'muted'}>{available<=0?tr('Out of stock'):available<=quantity?tr('All in cart'):available+(language()==='fr'?' en stock':' in stock')}</span>}</span>
                   {(salesView!=='compact'||quantity>0)&&<span className="catalog-action">{quantity>0?quantity+(language()==='fr'?' dans le panier':' in cart'):available>0?tr('Add to cart'):tr('Unavailable')}{canAdd&&<span aria-hidden="true">+</span>}</span>}
                 </button></li>;
               })}</ul>:<p className="empty" role="status">{loading?tr("Loading items…"):tr("No matching items.")}</p>}
@@ -379,11 +387,11 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
               {cashPayment&&!quoting&&<div className={'cash-back'+cashBack.style} aria-live="polite">
                 <span>{tr(cashBack.label)}</span><strong>{cashBack.amount===undefined?'—':moneyOf(cashBack.amount)}</strong></div>}</>}
               <div className="row wrap checkout-actions">
-                {allowSales&&!quoting&&<button ref={finalizeButton} className="primary" disabled={!draft||!online||task.busy||!ready} onClick={()=>void task.run(finalize)}>{tr(draft?.method?'Retry checkout':waitingForCard?'Card accepted, finalize':'Finalize sale')}</button>}
+                {allowSales&&!quoting&&<button ref={finalizeButton} className="primary" disabled={!draft||(!online&&!local)||task.busy||!ready} onClick={()=>void task.run(finalize)}>{tr(draft?.method?'Retry checkout':waitingForCard?'Card accepted, finalize':'Finalize sale')}</button>}
                 {allowQuotes&&<button className={quoting?'primary':undefined} disabled={!draft||!customerInput||!online||task.busy||!!draft.method} onClick={()=>void task.run(quote)}>{tr("Create quote")}</button>}
               </div>
             </section>
-            {last&&!quoting&&<div className="panel row between wrap sale-complete"><p className="ok" role="status">{tr('Sale recorded')} · {refLabel(last.id)}</p>
+            {last&&!quoting&&<div className="panel row between wrap sale-complete"><p className="ok" role="status">{tr(waiting.some(row=>row.basket.id===last.id)?'Sale saved on this device':'Sale recorded')} · {refLabel(last.id)}</p>
               {last.method==='cash'&&last.received>last.total&&<div className="cash-back"><span>{tr("Cash back")}</span><strong>{moneyOf(last.received-last.total)}</strong></div>}<div className="row wrap"><button onClick={()=>openHistory(last.id)}>{tr("Open receipt")}</button><button onClick={printPage}>{tr("Print receipt")}</button></div></div>}
               <section className="panel basket"><div className="row between"><h2>{tr("Cart")}</h2><small aria-live="polite">{lines.reduce((sum,line)=>sum+line.quantity,0)} {tr('items')}</small></div>
                 {lines.length===0?<p className="empty">{tr("Choose an item from the list or scan its barcode.")}</p>:
@@ -423,9 +431,9 @@ export function Register({session,embedded=false,renderManufacturing,delivery,st
           {allowSales&&!business.advanced&&!versions.length&&receivedFor(receipt)<receipt.total&&<button className="primary" disabled={!online||task.busy} onClick={()=>{
             if(window.confirm('Record '+moneyOf(receipt.total-receivedFor(receipt))+' in cash for this receipt?'))void task.run(()=>collectCash(db,bid,receipt,user.uid));
           }}>{tr("Record cash payment")}</button>}</div>
-          {(business.advanced||versions.length>0)&&allowSales&&<BalancePayment key={receipt.id} session={session} sale={receipt} paid={receivedFor(receipt)} online={online} versions={versions} selected={receiptVersion} onSelect={setReceiptVersion}/>}
-        </div>:<div className="panel lines">{feed.sales.length?feed.sales.map(s=><button className="list-button" key={s.id} onClick={()=>openHistory(s.id)}>
-          <span>{s.customer||s.name}<br/><small>{refLabel(s.id)} · {time(s.createdAt,business)} · {tr(receivedFor(s)>=s.total?"Paid":receivedFor(s)>0?"Partially paid":"Unpaid")}</small></span><strong>{moneyOf(s.total)}</strong></button>):<p className="empty">{tr("No receipts yet.")}</p>}</div>}</section>}
+          {(business.advanced||versions.length>0)&&allowSales&&!waiting.some(row=>row.basket.id===receipt.id)&&<BalancePayment key={receipt.id} session={session} sale={receipt} paid={receivedFor(receipt)} online={online} versions={versions} selected={receiptVersion} onSelect={setReceiptVersion}/>}
+        </div>:<div className="panel lines">{feed.sales.length+localSales.length?[...localSales,...feed.sales.filter(s=>!waiting.some(row=>row.basket.id===s.id))].map(s=><button className="list-button" key={s.id} onClick={()=>openHistory(s.id)}>
+          <span>{s.customer||s.name}<br/><small>{waiting.some(row=>row.basket.id===s.id)&&<><b className="warn">{tr('Not synced yet')}</b> · </>}{refLabel(s.id)} · {time(s.createdAt,business)} · {tr(receivedFor(s)>=s.total?"Paid":receivedFor(s)>0?"Partially paid":"Unpaid")}</small></span><strong>{moneyOf(s.total)}</strong></button>):<p className="empty">{tr("No receipts yet.")}</p>}</div>}</section>}
       {shown&&<div className="receipt"><Receipt sale={shown} amountPaid={printablePaid} revision={revision} session={session} storeName={feed.stores.find(s=>s.id===shown.store)?.name??business.storeName} size={billSize} template={receiptTemplate}/></div>}
     </Content></div>;
 }
